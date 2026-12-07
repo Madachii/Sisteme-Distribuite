@@ -6,6 +6,7 @@ package ro.ubm.distfs.common.message;
 public enum MessageType {
     HEARTBEAT,
     PUT,
+    REPLICATE,
     GET,
     STORED,
     FILE,

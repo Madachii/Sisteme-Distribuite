@@ -92,7 +92,7 @@ coordonator → nod A    OK
 nod A → client         STORED
 ```
 
-Dacă `REPLICATE` eșuează, nodul A răspunde clientului cu `ERROR` și nu trimite `COMMIT`. Dacă `COMMIT` eșuează (niciun coordonator `ACTIV`, sau fișierul nu a fost alocat ori a expirat), nodul A își șterge copia și răspunde clientului cu `ERROR`. Checksum-ul merge în `COMMIT` pentru că coordonatorul nu vede niciodată octeții, dar îl afișează la `LOCATE`.
+Dacă `REPLICATE` eșuează, nodul A răspunde clientului cu `ERROR` și nu trimite `COMMIT`. Dacă `COMMIT` eșuează (niciun coordonator `ACTIV`, sau fișierul nu a fost alocat ori a expirat), nodul A își șterge copia, îi trimite `DROP` nodului B pentru copia lui și răspunde clientului cu `ERROR`. Checksum-ul merge în `COMMIT` pentru că coordonatorul nu vede niciodată octeții, dar îl afișează la `LOCATE`.
 
 Răspunsul la `DISCOVER` se numește `MEMBERS`, nu `NODES`, pentru că `NODES` este răspunsul la `ALLOC` și are altă formă. La `DEL`, coordonatorul scoate fișierul din metadate, răspunde `OK` și abia apoi trimite `DROP` fiecărui nod care are o copie, ca nodurile să șteargă octeții. Un nod `CAZUT` sau care nu răspunde păstrează o copie orfană, dar nicio metadată nu mai arată spre ea. `DROP` e separat de `DEL` pentru că și coordonatorul e nod de stocare: `DEL` trimis lui înseamnă mereu operația clientului.
 
