@@ -30,6 +30,15 @@ public final class ClientSession {
         this.coordinator = Objects.requireNonNull(coordinator, "coordinator");
     }
 
+    public boolean delete(String nameOrId) throws IOException {
+        boolean deleted = client.delete(coordinator, nameOrId);
+        if (deleted) {
+            uploaded.remove(nameOrId);
+            uploaded.values().removeIf(id -> id.toString().equals(nameOrId));
+        }
+        return deleted;
+    }
+
     public List<Members.Member> discover() throws IOException {
         return client.discover(coordinator);
     }

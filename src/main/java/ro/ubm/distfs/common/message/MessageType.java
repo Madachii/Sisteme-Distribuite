@@ -14,7 +14,9 @@ public enum MessageType {
     COMMIT,
     OK,
     DISCOVER,
-    MEMBERS;
+    MEMBERS,
+    DEL,
+    DROP;
 
     public static MessageType from(String token) {
         for (MessageType type : values()) {

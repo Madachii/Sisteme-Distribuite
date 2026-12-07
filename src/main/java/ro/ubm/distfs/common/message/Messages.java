@@ -29,6 +29,8 @@ public final class Messages {
             case OK -> Ok.decode(body);
             case DISCOVER -> Discover.decode(body);
             case MEMBERS -> Members.decode(body);
+            case DEL -> Del.decode(body);
+            case DROP -> Drop.decode(body);
         };
     }
 }

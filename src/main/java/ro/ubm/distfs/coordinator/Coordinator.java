@@ -1,19 +1,25 @@
 package ro.ubm.distfs.coordinator;
 
 import ro.ubm.distfs.common.Connection;
+import ro.ubm.distfs.common.NodeInfo;
 import ro.ubm.distfs.common.message.Commit;
+import ro.ubm.distfs.common.message.Del;
 import ro.ubm.distfs.common.message.Discover;
+import ro.ubm.distfs.common.message.Drop;
 import ro.ubm.distfs.common.message.Error;
 import ro.ubm.distfs.common.message.Members;
 import ro.ubm.distfs.common.message.Message;
+import ro.ubm.distfs.common.message.NotFound;
 import ro.ubm.distfs.common.message.Ok;
 import ro.ubm.distfs.node.Membership;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * The coordinator part of a node started with {@code --role COORDINATOR}: it owns the file
@@ -43,10 +49,11 @@ public final class Coordinator {
      * @return false if the message is not one the coordinator handles; nothing was sent then
      */
     public boolean handle(Message request, Connection connection) throws IOException {
-        // ALLOC, LOCATE, LIST and DEL are added here as they are implemented.
+        // ALLOC, LOCATE and LIST are added here as they are implemented.
         switch (request) {
             case Commit commit -> handleCommit(commit, connection);
             case Discover ignored -> handleDiscover(connection);
+            case Del del -> handleDel(del, connection);
             default -> {
                 return false;
             }
@@ -80,5 +87,53 @@ public final class Coordinator {
                 .toList();
 
         connection.send(new Members(members));
+    }
+
+    // DEL <name|id>
+    private void handleDel(Del del, Connection connection) throws IOException {
+        FileMeta file = metadata.remove(del.nameOrId()).orElse(null);
+        if (file == null) {
+            connection.send(new NotFound());
+            return;
+        }
+
+        System.out.printf("[del] %s (%s)%n", file.id(), file.name());
+        // Out of the metadata the file is gone for every client already; the bytes on the nodes
+        // are cleaned up afterwards, so a dead replica cannot hold up the answer.
+        connection.send(new Ok());
+        dropCopies(file);
+    }
+
+    /**
+     * Tells every replica of {@code file} to delete its copy, in the background. A replica that is
+     * CAZUT or does not answer keeps an orphan copy, which only costs disk space: no metadata
+     * points at it any more.
+     */
+    void dropCopies(FileMeta file) {
+        for (UUID replica : file.replicas()) {
+            Thread.ofVirtual().name("drop-" + file.id()).start(() -> drop(file.id(), replica));
+        }
+    }
+
+    private void drop(UUID fileId, UUID replica) {
+        Membership.Member member = membership.members().stream()
+                .filter(candidate -> candidate.heartbeat().node().id().equals(replica))
+                .findFirst()
+                .orElse(null);
+        if (member == null || member.health() == Membership.Health.CAZUT) {
+            System.err.printf("[drop] %s: node %s is not reachable, its copy stays on disk%n", fileId, replica);
+            return;
+        }
+
+        NodeInfo node = member.heartbeat().node();
+        try (Connection connection = Connection.open(InetSocketAddress.createUnresolved(node.host(), node.tcpPort()))) {
+            connection.send(new Drop(fileId));
+            Message reply = connection.receive();
+            if (!(reply instanceof Ok) && !(reply instanceof NotFound)) {
+                System.err.printf("[drop] %s on %s: %s%n", fileId, replica, reply.encode());
+            }
+        } catch (IOException e) {
+            System.err.printf("[drop] %s on %s failed: %s%n", fileId, replica, e.getMessage());
+        }
     }
 }
