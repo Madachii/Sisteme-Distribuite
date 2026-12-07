@@ -40,7 +40,7 @@ Un fișier `PENDING` care nu primește `COMMIT` în 60 s este șters. Doar fiși
 | `role` | `NODE` / `COORDINATOR` | Setat cu `--role` (implicit `NODE`). |
 | `freeBytes` | long | Spațiul liber raportat în ultimul heartbeat. |
 | `lastSeen` | timestamp | Momentul ultimului heartbeat primit. |
-| `health` | `ACTIV` / `SUSPECT` / `CAZUT` | `SUSPECT` dacă `lastSeen` e mai vechi de `--suspect` ms (implicit 4000), `CAZUT` dacă e mai vechi de `--fail` ms (implicit 6000). Orice heartbeat nou îl readuce `ACTIV`. |
+| `health` | `ACTIV` / `SUSPECT` / `CAZUT` | `SUSPECT` dacă tăcerea depășește pragul adaptiv (media + 4 × abaterea standard a ultimelor 100 de intervale; `--suspect` ms până la primele 10 intervale), `CAZUT` dacă `lastSeen` e mai vechi de `--fail` ms (implicit 6000). Orice heartbeat nou îl readuce `ACTIV`. |
 
 ### Stocare pe disc
 
@@ -104,7 +104,7 @@ HEARTBEAT <nodeId> <host> <tcpPort> <role> <freeBytes>
 Fiecare nod ascultă grupul și actualizează tabelul de noduri (membership), pe care îl verifică la fiecare 100 ms. Un nod trece prin trei stări:
 
 - `ACTIV`: heartbeat-urile lui sosesc;
-- `SUSPECT`: nu a sosit niciun heartbeat de `--suspect` ms (implicit 4000, adică 2 heartbeat-uri pierdute);
+- `SUSPECT`: tăcerea depășește pragul adaptiv al nodului: media plus de 4 ori abaterea standard a ultimelor 100 de intervale dintre heartbeat-urile lui. Până se strâng 10 intervale se folosește pragul fix `--suspect` ms (implicit 4000, adică 2 heartbeat-uri pierdute). Un interval care s-a terminat în `CAZUT` nu intră în statistică, fiindcă e o pană, nu ritmul normal;
 - `CAZUT`: nu a sosit niciun heartbeat de `--fail` ms (implicit 6000, adică 3 heartbeat-uri pierdute).
 
 Orice heartbeat nou readuce nodul în `ACTIV`. Un nod repornit are alt ID, deci un nod `CAZUT` care revine cu același ID nu a căzut de fapt (a fost înghețat sau s-au pierdut pachete), iar declarația a fost greșită. Coordonatorul răspunde la `DISCOVER` din acest tabel și alege la `ALLOC` doar noduri `ACTIV` cu `freeBytes` cel puțin cât dimensiunea fișierului.
@@ -115,7 +115,7 @@ Orice heartbeat nou readuce nodul în `ACTIV`. Un nod repornit are alt ID, deci 
 2. În client, `discover` arată cele 3 noduri `ACTIV`.
 3. `put raport.pdf ./raport.pdf` încarcă un fișier; `list` îl arată.
 4. `locate raport.pdf` arată cele 2 noduri care îl dețin.
-5. Se oprește cu Ctrl+C unul dintre aceste noduri; după 4 s `discover` îl arată `SUSPECT`, iar în maxim 6 s `CAZUT`.
+5. Se oprește cu Ctrl+C unul dintre aceste noduri; imediat ce trece de pragul adaptiv (puțin peste 2 s pe localhost) `discover` îl arată `SUSPECT`, iar în maxim 6 s `CAZUT`.
 6. `get raport.pdf ./copie.pdf` reușește de la nodul rămas; checksum-ul coincide.
 7. `put` pentru un fișier nou alege doar noduri `ACTIV`.
 8. `del raport.pdf`; `list` nu îl mai arată, iar `locate` întoarce `NOT_FOUND`.
