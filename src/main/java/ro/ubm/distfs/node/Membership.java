@@ -1,6 +1,7 @@
 package ro.ubm.distfs.node;
 
 import ro.ubm.distfs.common.Role;
+import ro.ubm.distfs.common.message.Bye;
 import ro.ubm.distfs.common.message.Heartbeat;
 
 import java.time.Duration;
@@ -63,6 +64,19 @@ public final class Membership {
             // Log messages stay ASCII: the Windows console code page has no ă/ș/ț.
             log(heartbeat, "ACTIV: a revenit din CAZUT dupa " + silenceMs(previous, now)
                     + " ms, fara repornire -> declaratia CAZUT a fost gresita");
+        }
+    }
+
+    /**
+     * A node announced that it is stopping normally: it is CAZUT now, without waiting for the timeouts.
+     * A BYE from a node never heard from is ignored.
+     */
+    public void onBye(Bye bye) {
+        Member member = members.computeIfPresent(bye.nodeId(), (id, current) ->
+                current.health() == Health.CAZUT ? current : new Member(current.heartbeat(), current.lastSeen(), Health.CAZUT));
+
+        if (member != null) {
+            log(member.heartbeat(), "CAZUT: a trimis BYE (oprire normala)");
         }
     }
 

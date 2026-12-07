@@ -107,6 +107,14 @@ Fiecare nod ascultă grupul și actualizează tabelul de noduri (membership), pe
 - `SUSPECT`: nu a sosit niciun heartbeat de `--suspect` ms (implicit 4000, adică 2 heartbeat-uri pierdute);
 - `CAZUT`: nu a sosit niciun heartbeat de `--fail` ms (implicit 6000, adică 3 heartbeat-uri pierdute).
 
+La oprirea normală (Ctrl+C), nodul încetează să trimită heartbeat-uri și trimite o singură dată în grup:
+
+```
+BYE <nodeId>
+```
+
+Celelalte noduri îl trec imediat în `CAZUT`, fără să mai aștepte `--fail` ms. Un `BYE` pierdut nu strică nimic: nodul ajunge oricum `CAZUT` după timeout.
+
 Orice heartbeat nou readuce nodul în `ACTIV`. Un nod repornit are alt ID, deci un nod `CAZUT` care revine cu același ID nu a căzut de fapt (a fost înghețat sau s-au pierdut pachete), iar declarația a fost greșită. Coordonatorul răspunde la `DISCOVER` din acest tabel și alege la `ALLOC` doar noduri `ACTIV` cu `freeBytes` cel puțin cât dimensiunea fișierului.
 
 ## 5. Scenariul demonstrației

@@ -1,6 +1,8 @@
 package ro.ubm.distfs.node;
 
+import ro.ubm.distfs.common.message.Bye;
 import ro.ubm.distfs.common.message.Heartbeat;
+import ro.ubm.distfs.common.message.Message;
 import ro.ubm.distfs.common.message.Messages;
 
 import java.io.File;
@@ -20,7 +22,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Binds the multicast socket, announces this node's heartbeat on it and feeds the heartbeats
- * of all nodes into {@link Membership}. It owns its socket, so closing it releases the port
+ * of all nodes into {@link Membership}. On close it stops the heartbeats and sends one BYE,
+ * so the others mark this node CAZUT at once. It owns its socket, so closing it releases the port
  * and unblocks the receiver.
  */
 public final class Discovery implements AutoCloseable {
@@ -100,14 +103,22 @@ public final class Discovery implements AutoCloseable {
 
     private void sendHeartbeat() {
         long freeBytes = new File(".").getUsableSpace();
-        byte[] data = new Heartbeat(config.self(), config.role(), freeBytes)
-                .encode()
-                .getBytes(StandardCharsets.UTF_8);
+        send(new Heartbeat(config.self(), config.role(), freeBytes), "heartbeat");
+    }
+
+    // Tells the others this node is leaving, so they mark it CAZUT without waiting for --fail.
+    private void sendBye() {
+        send(new Bye(config.self().id()), "bye");
+        System.out.println("[discovery] sent BYE");
+    }
+
+    private void send(Message message, String what) {
+        byte[] data = message.encode().getBytes(StandardCharsets.UTF_8);
 
         try {
             socket.send(new DatagramPacket(data, data.length, group));
         } catch (IOException e) {
-            System.err.println("[discovery] heartbeat send failed: " + e.getMessage());
+            System.err.println("[discovery] " + what + " send failed: " + e.getMessage());
         }
     }
 
@@ -127,8 +138,10 @@ public final class Discovery implements AutoCloseable {
 
             String message = new String(packet.getData(), 0, packet.getLength(), StandardCharsets.UTF_8);
             try {
-                if (Messages.decode(message) instanceof Heartbeat heartbeat) {
-                    membership.onHeartbeat(heartbeat);
+                switch (Messages.decode(message)) {
+                    case Heartbeat heartbeat -> membership.onHeartbeat(heartbeat);
+                    case Bye bye -> membership.onBye(bye);
+                    default -> { } // only heartbeats and byes travel over multicast
                 }
             } catch (IllegalArgumentException e) {
                 System.err.println("[discovery] ignored datagram from " + packet.getSocketAddress() + ": " + e.getMessage());
@@ -138,12 +151,21 @@ public final class Discovery implements AutoCloseable {
 
     @Override
     public void close() {
+        boolean started = scheduler != null;
         if (scheduler != null) {
-            scheduler.shutdownNow();
+            scheduler.shutdownNow(); // stop heartbeats first, so none follows the BYE
+            try {
+                scheduler.awaitTermination(1, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
             scheduler = null;
         }
 
         if (socket != null && !socket.isClosed()) {
+            if (started) {
+                sendBye();
+            }
             socket.close(); // unblocks the receiver; the field stays non-null for it
         }
 
