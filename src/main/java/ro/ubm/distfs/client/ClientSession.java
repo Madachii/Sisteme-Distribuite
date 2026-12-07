@@ -1,9 +1,12 @@
 package ro.ubm.distfs.client;
 
+import ro.ubm.distfs.common.message.Members;
+
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -18,11 +21,26 @@ public final class ClientSession {
 
     private final Client client;
     private final InetSocketAddress node;
+    private final InetSocketAddress coordinator;
     private final Map<String, UUID> uploaded = new HashMap<>();
 
-    public ClientSession(Client client, InetSocketAddress node) {
+    public ClientSession(Client client, InetSocketAddress node, InetSocketAddress coordinator) {
         this.client = Objects.requireNonNull(client, "client");
         this.node = Objects.requireNonNull(node, "node");
+        this.coordinator = Objects.requireNonNull(coordinator, "coordinator");
+    }
+
+    public boolean delete(String nameOrId) throws IOException {
+        boolean deleted = client.delete(coordinator, nameOrId);
+        if (deleted) {
+            uploaded.remove(nameOrId);
+            uploaded.values().removeIf(id -> id.toString().equals(nameOrId));
+        }
+        return deleted;
+    }
+
+    public List<Members.Member> discover() throws IOException {
+        return client.discover(coordinator);
     }
 
     public UUID put(String name, Path file) throws IOException {

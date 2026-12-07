@@ -4,7 +4,7 @@ package ro.ubm.distfs.common.message;
  * A protocol message: a type tag followed by space-separated fields on one line.
  */
 public sealed interface Message
-        permits Heartbeat, Bye, Put, Get, Stored, File, NotFound, Error {
+        permits Heartbeat, Bye, Put, Get, Stored, File, NotFound, Error, Commit, Ok, Discover, Members, Del, Drop {
 
     MessageType type();
 

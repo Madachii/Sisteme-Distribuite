@@ -10,19 +10,29 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Table of the nodes this node has heard from, built from heartbeats.
- * A node is ACTIV while its heartbeats arrive, SUSPECT once it has been silent for
- * longer than {@code suspectAfter} and CAZUT once silent for longer than {@code failAfter}.
+ * A node is ACTIV while its heartbeats arrive, SUSPECT once it has been silent for longer than
+ * its adaptive threshold and CAZUT once silent for longer than {@code failAfter}.
  * Any new heartbeat brings it back to ACTIV.
+ *
+ * <p>The adaptive threshold is the mean plus {@value #SIGMAS} standard deviations of the last
+ * {@value #WINDOW} intervals between the node's heartbeats, so a node on a jittery network gets
+ * more slack than one on a quiet network. Until {@value #MIN_SAMPLES} intervals have been seen
+ * the fixed {@code suspectAfter} is used instead.</p>
  */
 public final class Membership {
 
     public static final Duration DEFAULT_SUSPECT_AFTER = Duration.ofSeconds(4);
     public static final Duration DEFAULT_FAIL_AFTER = Duration.ofSeconds(6);
+
+    static final int WINDOW = 100;
+    static final double SIGMAS = 4;
+    static final int MIN_SAMPLES = 10;
 
     public enum Health { ACTIV, SUSPECT, CAZUT }
 
@@ -32,6 +42,7 @@ public final class Membership {
     private final Duration suspectAfter;
     private final Duration failAfter;
     private final Map<UUID, Member> members = new ConcurrentHashMap<>();
+    private final Map<UUID, IntervalWindow> intervals = new ConcurrentHashMap<>();
 
     public Membership(Duration suspectAfter, Duration failAfter) {
         Objects.requireNonNull(suspectAfter, "suspectAfter");
@@ -54,6 +65,12 @@ public final class Membership {
                 heartbeat.node().id(),
                 new Member(heartbeat, now, Health.ACTIV)
         );
+
+        // A gap that ended in CAZUT is an outage, not a sample of the heartbeat rhythm:
+        // counting it would inflate the threshold for a long time afterwards.
+        if (previous != null && previous.health() != Health.CAZUT) {
+            windowOf(heartbeat.node().id()).add(silenceMs(previous, now));
+        }
 
         if (previous == null) {
             log(heartbeat, "ACTIV: nod nou");
@@ -87,16 +104,19 @@ public final class Membership {
         Instant now = Instant.now();
 
         for (Member member : members.values()) {
+            UUID id = member.heartbeat().node().id();
             Duration silence = Duration.between(member.lastSeen(), now);
-            Health next = healthAfter(silence);
+            long suspectMs = suspectThresholdMs(id);
+            Health next = healthAfter(silence, suspectMs);
 
             if (next.compareTo(member.health()) <= 0) {
                 continue; // only ACTIV -> SUSPECT -> CAZUT here; heartbeats bring nodes back
             }
 
             Member updated = new Member(member.heartbeat(), member.lastSeen(), next);
-            if (members.replace(member.heartbeat().node().id(), member, updated)) {
-                String reason = next + ": niciun heartbeat de " + silence.toMillis() + " ms";
+            if (members.replace(id, member, updated)) {
+                String reason = next + ": niciun heartbeat de " + silence.toMillis() + " ms (prag "
+                        + (next == Health.CAZUT ? failAfter.toMillis() : suspectMs) + " ms)";
                 log(member.heartbeat(), reason);
             }
         }
@@ -111,11 +131,47 @@ public final class Membership {
                 .toList();
     }
 
-    private Health healthAfter(Duration silence) {
+    /**
+     * The ACTIV coordinator, if this node currently hears one.
+     */
+    public Optional<Member> coordinator() {
+        return members().stream()
+                .filter(member -> member.heartbeat().role() == Role.COORDINATOR)
+                .filter(member -> member.health() == Health.ACTIV)
+                .findFirst();
+    }
+
+    /**
+     * The node listening for TCP at {@code host:tcpPort}, whatever its health.
+     */
+    public Optional<Member> findByAddress(String host, int tcpPort) {
+        return members().stream()
+                .filter(member -> member.heartbeat().node().host().equals(host))
+                .filter(member -> member.heartbeat().node().tcpPort() == tcpPort)
+                .findFirst();
+    }
+
+    /**
+     * The silence in ms after which the node becomes SUSPECT: adaptive once enough intervals
+     * are known, the fixed {@code suspectAfter} before that.
+     */
+    public long suspectThresholdMs(UUID nodeId) {
+        IntervalWindow window = intervals.get(nodeId);
+        if (window == null || window.count() < MIN_SAMPLES) {
+            return suspectAfter.toMillis();
+        }
+        return (long) Math.ceil(window.threshold(SIGMAS));
+    }
+
+    private IntervalWindow windowOf(UUID nodeId) {
+        return intervals.computeIfAbsent(nodeId, id -> new IntervalWindow(WINDOW));
+    }
+
+    private Health healthAfter(Duration silence, long suspectMs) {
         if (silence.compareTo(failAfter) > 0) {
             return Health.CAZUT;
         }
-        if (silence.compareTo(suspectAfter) > 0) {
+        if (silence.toMillis() > suspectMs) {
             return Health.SUSPECT;
         }
         return Health.ACTIV;
