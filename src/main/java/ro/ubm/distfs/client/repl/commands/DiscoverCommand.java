@@ -57,21 +57,10 @@ public final class DiscoverCommand implements Command<List<String>> {
                     member.node().host() + ":" + member.node().tcpPort(),
                     member.role() == Role.COORDINATOR ? "COORDINATOR" : "NODE",
                     member.health(),
-                    formatBytes(member.freeBytes()),
+                    Sizes.format(member.freeBytes()),
                     String.format("%.1f s ago", member.silenceMs() / 1000.0));
         }
         long active = members.stream().filter(member -> member.health().equals("ACTIV")).count();
         out.printf("%d nodes, %d ACTIV%n", members.size(), active);
-    }
-
-    private static String formatBytes(long bytes) {
-        String[] units = {"B", "KB", "MB", "GB", "TB"};
-        double value = bytes;
-        int unit = 0;
-        while (value >= 1024 && unit < units.length - 1) {
-            value /= 1024;
-            unit++;
-        }
-        return unit == 0 ? bytes + " B" : String.format("%.1f %s", value, units[unit]);
     }
 }

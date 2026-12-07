@@ -132,6 +132,20 @@ public final class MetadataStore {
     }
 
     /**
+     * One page of {@link #list} together with the number of COMMITTED files it was cut from.
+     */
+    public record Page(long total, List<FileMeta> files) {
+    }
+
+    /**
+     * Like {@link #list}, plus the total, both read under the same lock so they agree.
+     */
+    public synchronized Page page(int limit, int offset) {
+        long total = byId.values().stream().filter(FileMeta::isCommitted).count();
+        return new Page(total, list(limit, offset));
+    }
+
+    /**
      * Number of files, PENDING included.
      */
     public synchronized int size() {

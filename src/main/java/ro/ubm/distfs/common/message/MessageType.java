@@ -16,7 +16,9 @@ public enum MessageType {
     DISCOVER,
     MEMBERS,
     DEL,
-    DROP;
+    DROP,
+    LIST,
+    FILES;
 
     public static MessageType from(String token) {
         for (MessageType type : values()) {

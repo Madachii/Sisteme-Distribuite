@@ -1,5 +1,6 @@
 package ro.ubm.distfs.client;
 
+import ro.ubm.distfs.common.message.FileList;
 import ro.ubm.distfs.common.message.Members;
 
 import java.io.IOException;
@@ -41,6 +42,10 @@ public final class ClientSession {
 
     public List<Members.Member> discover() throws IOException {
         return client.discover(coordinator);
+    }
+
+    public FileList list(int limit, int offset) throws IOException {
+        return client.list(coordinator, limit, offset);
     }
 
     public UUID put(String name, Path file) throws IOException {

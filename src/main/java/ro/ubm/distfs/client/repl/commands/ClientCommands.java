@@ -32,12 +32,7 @@ public final class ClientCommands {
                         "Find file locations",
                         Arg.required("name|id")
                 ),
-                NotImplementedCommand.of(
-                        "list",
-                        "List stored files",
-                        Arg.optional("limit"),
-                        Arg.optional("offset")
-                ),
+                new ListCommand(session),
                 new DelCommand(session),
                 new DiscoverCommand(session)
         );

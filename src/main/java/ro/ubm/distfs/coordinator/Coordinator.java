@@ -7,6 +7,8 @@ import ro.ubm.distfs.common.message.Del;
 import ro.ubm.distfs.common.message.Discover;
 import ro.ubm.distfs.common.message.Drop;
 import ro.ubm.distfs.common.message.Error;
+import ro.ubm.distfs.common.message.FileList;
+import ro.ubm.distfs.common.message.ListFiles;
 import ro.ubm.distfs.common.message.Members;
 import ro.ubm.distfs.common.message.Message;
 import ro.ubm.distfs.common.message.NotFound;
@@ -108,11 +110,12 @@ public final class Coordinator implements AutoCloseable {
      * @return false if the message is not one the coordinator handles; nothing was sent then
      */
     public boolean handle(Message request, Connection connection) throws IOException {
-        // ALLOC, LOCATE and LIST are added here as they are implemented.
+        // ALLOC and LOCATE are added here as they are implemented.
         switch (request) {
             case Commit commit -> handleCommit(commit, connection);
             case Discover ignored -> handleDiscover(connection);
             case Del del -> handleDel(del, connection);
+            case ListFiles list -> handleList(list, connection);
             default -> {
                 return false;
             }
@@ -146,6 +149,16 @@ public final class Coordinator implements AutoCloseable {
                 .toList();
 
         connection.send(new Members(members));
+    }
+
+    // LIST [<limit>] [<offset>] -> FILES, only COMMITTED files, in upload order
+    private void handleList(ListFiles list, Connection connection) throws IOException {
+        MetadataStore.Page page = metadata.page(list.limit(), list.offset());
+        List<FileList.Entry> files = page.files().stream()
+                .map(file -> new FileList.Entry(file.id(), file.name(), file.size(), file.createdAt()))
+                .toList();
+
+        connection.send(new FileList(page.total(), files));
     }
 
     // DEL <name|id>
