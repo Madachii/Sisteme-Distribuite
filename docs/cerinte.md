@@ -71,7 +71,7 @@ Fiecare cerere este o linie de text terminată cu `\n`: numele mesajului, apoi c
 | ALLOC | client → coordonator | nume, dimensiune | NODES cu ID-ul fișierului și 2 noduri, sau ERROR |
 | PUT | client → nod | ID, nume, dimensiune, checksum, nodul pentru copie + octeții fișierului | STORED sau ERROR |
 | REPLICATE | nod → nod | ca PUT, fără nodul următor | STORED sau ERROR |
-| COMMIT | nod → coordonator | ID fișier, nodurile care îl dețin | OK |
+| COMMIT | nod → coordonator | ID fișier, checksum, nodurile care îl dețin | OK, sau ERROR dacă fișierul nu (mai) e `PENDING` |
 | LOCATE | client → coordonator | nume sau ID | LOCATIONS cu metadatele, sau NOT_FOUND |
 | GET | client → nod | ID fișier | antet cu dimensiunea + octeții, sau NOT_FOUND |
 | LIST | client → coordonator | limit (implicit 100), offset | LIST cu metadatele fișierelor, sau ERROR |
@@ -86,12 +86,12 @@ coordonator → client   NODES <fileId> <idA> 127.0.0.1:7001 <idB> 127.0.0.1:700
 client → nod A         PUT <fileId> poze.zip 10485760 <sha256> 127.0.0.1:7002\n<octeți>
 nod A → nod B          REPLICATE <fileId> poze.zip 10485760 <sha256>\n<octeți>
 nod B → nod A          STORED
-nod A → coordonator    COMMIT <fileId> <idA> <idB>
+nod A → coordonator    COMMIT <fileId> <sha256> <idA> <idB>
 coordonator → nod A    OK
 nod A → client         STORED
 ```
 
-Dacă `REPLICATE` eșuează, nodul A răspunde clientului cu `ERROR` și nu trimite `COMMIT`.
+Dacă `REPLICATE` eșuează, nodul A răspunde clientului cu `ERROR` și nu trimite `COMMIT`. Dacă `COMMIT` eșuează (niciun coordonator `ACTIV`, sau fișierul nu a fost alocat ori a expirat), nodul A își șterge copia și răspunde clientului cu `ERROR`. Checksum-ul merge în `COMMIT` pentru că coordonatorul nu vede niciodată octeții, dar îl afișează la `LOCATE`.
 
 ### UDP multicast (nod → toate nodurile)
 

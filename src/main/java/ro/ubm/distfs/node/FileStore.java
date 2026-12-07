@@ -35,6 +35,13 @@ public final class FileStore {
         return Files.isRegularFile(path) ? path : null;
     }
 
+    /**
+     * @return false if there was no such file
+     */
+    public boolean delete(UUID id) throws IOException {
+        return Files.deleteIfExists(pathOf(id));
+    }
+
     private Path pathOf(UUID id) {
         return root.resolve(id.toString());
     }

@@ -10,7 +10,9 @@ public enum MessageType {
     STORED,
     FILE,
     NOT_FOUND,
-    ERROR;
+    ERROR,
+    COMMIT,
+    OK;
 
     public static MessageType from(String token) {
         for (MessageType type : values()) {
