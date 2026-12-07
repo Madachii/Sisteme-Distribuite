@@ -43,10 +43,7 @@ public final class ClientCommands {
                         "Delete a file",
                         Arg.required("name|id")
                 ),
-                NotImplementedCommand.of(
-                        "discover",
-                        "List cluster nodes"
-                )
+                new DiscoverCommand(session)
         );
     }
 }

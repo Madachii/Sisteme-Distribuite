@@ -2,12 +2,17 @@ package ro.ubm.distfs.coordinator;
 
 import ro.ubm.distfs.common.Connection;
 import ro.ubm.distfs.common.message.Commit;
+import ro.ubm.distfs.common.message.Discover;
 import ro.ubm.distfs.common.message.Error;
+import ro.ubm.distfs.common.message.Members;
 import ro.ubm.distfs.common.message.Message;
 import ro.ubm.distfs.common.message.Ok;
 import ro.ubm.distfs.node.Membership;
 
 import java.io.IOException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -38,9 +43,10 @@ public final class Coordinator {
      * @return false if the message is not one the coordinator handles; nothing was sent then
      */
     public boolean handle(Message request, Connection connection) throws IOException {
-        // ALLOC, LOCATE, LIST, DEL and DISCOVER are added here as they are implemented.
+        // ALLOC, LOCATE, LIST and DEL are added here as they are implemented.
         switch (request) {
             case Commit commit -> handleCommit(commit, connection);
+            case Discover ignored -> handleDiscover(connection);
             default -> {
                 return false;
             }
@@ -59,5 +65,20 @@ public final class Coordinator {
 
         System.out.printf("[commit] %s (%s, %d bytes) on %s%n", file.id(), file.name(), file.size(), file.replicas());
         connection.send(new Ok());
+    }
+
+    // DISCOVER -> MEMBERS, straight from the membership table
+    private void handleDiscover(Connection connection) throws IOException {
+        Instant now = Instant.now();
+        List<Members.Member> members = membership.members().stream()
+                .map(member -> new Members.Member(
+                        member.heartbeat().node(),
+                        member.heartbeat().role(),
+                        member.health().name(),
+                        member.heartbeat().freeBytes(),
+                        Math.max(0, Duration.between(member.lastSeen(), now).toMillis())))
+                .toList();
+
+        connection.send(new Members(members));
     }
 }

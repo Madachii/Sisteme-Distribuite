@@ -13,7 +13,7 @@ Operațiile pe care le poate face un utilizator din client. Pașii interni (aloc
 | Localizare | `locate <name\|id>` | Detaliile fișierului (ID, dimensiune, checksum) și nodurile care îl dețin. |
 | Listare | `list [limit] [offset]` | Fișierele din sistem, câte `limit` pe pagină (implicit 100, de la 0). |
 | Ștergere | `del <name\|id>` | Fișierul nu mai există în sistem. |
-| Descoperire | `discover` | Nodurile din cluster, cu stare (`ACTIV`/`SUSPECT`/`CAZUT`) și spațiu liber. |
+| Descoperire | `discover` | Nodurile din cluster, cu adresă, rol, stare (`ACTIV`/`SUSPECT`/`CAZUT`), spațiu liber și vechimea ultimului heartbeat. |
 
 ## 2. Modelul metadatelor
 
@@ -76,7 +76,7 @@ Fiecare cerere este o linie de text terminată cu `\n`: numele mesajului, apoi c
 | GET | client → nod | ID fișier | antet cu dimensiunea + octeții, sau NOT_FOUND |
 | LIST | client → coordonator | limit (implicit 100), offset | LIST cu metadatele fișierelor, sau ERROR |
 | DEL | client → coordonator | nume sau ID | OK sau NOT_FOUND |
-| DISCOVER | client → coordonator | — | NODES cu ID, adresă, health, spațiu liber, sau ERROR |
+| DISCOVER | client → coordonator | — | MEMBERS cu, pentru fiecare nod: ID, host, port TCP, rol, health, spațiu liber, ms de la ultimul heartbeat; sau ERROR |
 
 Exemplu de încărcare:
 
@@ -92,6 +92,8 @@ nod A → client         STORED
 ```
 
 Dacă `REPLICATE` eșuează, nodul A răspunde clientului cu `ERROR` și nu trimite `COMMIT`. Dacă `COMMIT` eșuează (niciun coordonator `ACTIV`, sau fișierul nu a fost alocat ori a expirat), nodul A își șterge copia și răspunde clientului cu `ERROR`. Checksum-ul merge în `COMMIT` pentru că coordonatorul nu vede niciodată octeții, dar îl afișează la `LOCATE`.
+
+Răspunsul la `DISCOVER` se numește `MEMBERS`, nu `NODES`, pentru că `NODES` este răspunsul la `ALLOC` și are altă formă. Clientul află adresa coordonatorului din `--coordinator host:port` (implicit `localhost:7001`, primul nod din `scripts/start-local.sh`).
 
 ### UDP multicast (nod → toate nodurile)
 

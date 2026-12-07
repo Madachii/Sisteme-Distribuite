@@ -12,7 +12,9 @@ public enum MessageType {
     NOT_FOUND,
     ERROR,
     COMMIT,
-    OK;
+    OK,
+    DISCOVER,
+    MEMBERS;
 
     public static MessageType from(String token) {
         for (MessageType type : values()) {

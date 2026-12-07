@@ -27,6 +27,8 @@ public final class Messages {
             case ERROR -> Error.decode(body);
             case COMMIT -> Commit.decode(body);
             case OK -> Ok.decode(body);
+            case DISCOVER -> Discover.decode(body);
+            case MEMBERS -> Members.decode(body);
         };
     }
 }
