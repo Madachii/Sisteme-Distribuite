@@ -21,6 +21,7 @@ public final class Messages {
             case HEARTBEAT -> Heartbeat.decode(body);
             case BYE -> Bye.decode(body);
             case PUT -> Put.decode(body);
+            case REPLICATE -> Replicate.decode(body);
             case GET -> Get.decode(body);
             case STORED -> Stored.decode(body);
             case FILE -> File.decode(body);

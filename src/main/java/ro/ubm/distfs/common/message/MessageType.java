@@ -7,6 +7,7 @@ public enum MessageType {
     HEARTBEAT,
     BYE,
     PUT,
+    REPLICATE,
     GET,
     STORED,
     FILE,
