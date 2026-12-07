@@ -8,7 +8,9 @@ import ro.ubm.distfs.common.message.Del;
 import ro.ubm.distfs.common.message.Discover;
 import ro.ubm.distfs.common.message.Error;
 import ro.ubm.distfs.common.message.File;
+import ro.ubm.distfs.common.message.FileList;
 import ro.ubm.distfs.common.message.Get;
+import ro.ubm.distfs.common.message.ListFiles;
 import ro.ubm.distfs.common.message.Members;
 import ro.ubm.distfs.common.message.Message;
 import ro.ubm.distfs.common.message.NotFound;
@@ -76,6 +78,24 @@ public final class Client {
             }
             if (reply instanceof Error error) {
                 throw new IOException("Coordinator refused DISCOVER: " + error.reason());
+            }
+            throw new IOException("Unexpected reply: " + reply.encode());
+        }
+    }
+
+    /**
+     * One page of the files that can be downloaded, in upload order.
+     */
+    public FileList list(InetSocketAddress coordinator, int limit, int offset) throws IOException {
+        try (Connection connection = Connection.open(coordinator)) {
+            connection.send(new ListFiles(limit, offset));
+
+            Message reply = connection.receive();
+            if (reply instanceof FileList files) {
+                return files;
+            }
+            if (reply instanceof Error error) {
+                throw new IOException("Coordinator refused LIST: " + error.reason());
             }
             throw new IOException("Unexpected reply: " + reply.encode());
         }

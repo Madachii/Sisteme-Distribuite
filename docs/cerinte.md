@@ -74,7 +74,7 @@ Fiecare cerere este o linie de text terminată cu `\n`: numele mesajului, apoi c
 | COMMIT | nod → coordonator | ID fișier, checksum, nodurile care îl dețin | OK, sau ERROR dacă fișierul nu (mai) e `PENDING` |
 | LOCATE | client → coordonator | nume sau ID | LOCATIONS cu metadatele, sau NOT_FOUND |
 | GET | client → nod | ID fișier | antet cu dimensiunea + octeții, sau NOT_FOUND |
-| LIST | client → coordonator | limit (implicit 100), offset | LIST cu metadatele fișierelor, sau ERROR |
+| LIST | client → coordonator | limit (implicit 100, maxim 1000), offset (implicit 0) | FILES cu numărul total de fișiere, apoi ID, nume, dimensiune și momentul încărcării pentru fiecare fișier din pagină; doar fișierele `COMMITTED` |
 | DEL | client → coordonator | nume sau ID | OK sau NOT_FOUND |
 | DROP | coordonator → nod | ID fișier | OK sau NOT_FOUND |
 | DISCOVER | client → coordonator | — | MEMBERS cu, pentru fiecare nod: ID, host, port TCP, rol, health, spațiu liber, ms de la ultimul heartbeat; sau ERROR |

@@ -33,6 +33,8 @@ public final class Messages {
             case MEMBERS -> Members.decode(body);
             case DEL -> Del.decode(body);
             case DROP -> Drop.decode(body);
+            case LIST -> ListFiles.decode(body);
+            case FILES -> FileList.decode(body);
         };
     }
 }

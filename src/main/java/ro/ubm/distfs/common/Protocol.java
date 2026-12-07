@@ -23,7 +23,8 @@ import java.util.HexFormat;
 public final class Protocol {
 
     private static final int BUFFER_SIZE = 64 * 1024;
-    private static final int MAX_LINE = 8 * 1024;
+    // Large enough for a FILES answer with ListFiles.MAX_LIMIT files.
+    private static final int MAX_LINE = 1024 * 1024;
 
     private Protocol() {
     }
