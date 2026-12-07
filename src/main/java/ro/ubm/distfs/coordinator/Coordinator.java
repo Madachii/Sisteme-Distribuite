@@ -20,19 +20,78 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * The coordinator part of a node started with {@code --role COORDINATOR}: it owns the file
  * metadata and answers the messages addressed to the coordinator. The node keeps serving its own
  * storage messages; it hands a request here first.
  */
-public final class Coordinator {
+public final class Coordinator implements AutoCloseable {
+
+    /**
+     * A file still PENDING this long after ALLOC is dropped (docs/cerinte.md, section 2).
+     */
+    public static final Duration PENDING_TTL = Duration.ofSeconds(60);
+
+    // How often PENDING files are checked; a file can outlive the TTL by at most this much.
+    private static final Duration GC_INTERVAL = Duration.ofSeconds(5);
 
     private final Membership membership;
+    private final Duration pendingTtl;
     private final MetadataStore metadata = new MetadataStore();
 
+    private ScheduledExecutorService scheduler;
+
     public Coordinator(Membership membership) {
+        this(membership, PENDING_TTL);
+    }
+
+    public Coordinator(Membership membership, Duration pendingTtl) {
         this.membership = Objects.requireNonNull(membership, "membership");
+        this.pendingTtl = Objects.requireNonNull(pendingTtl, "pendingTtl");
+        if (pendingTtl.isNegative() || pendingTtl.isZero()) {
+            throw new IllegalArgumentException("pendingTtl must be positive");
+        }
+    }
+
+    /**
+     * Starts the garbage collector for PENDING files.
+     */
+    public void start() {
+        long period = Math.min(GC_INTERVAL.toMillis(), pendingTtl.toMillis());
+        scheduler = Executors.newSingleThreadScheduledExecutor(
+                Thread.ofPlatform().name("coordinator-gc").daemon().factory());
+        scheduler.scheduleAtFixedRate(this::collectPending, period, period, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * Forgets the files that stayed PENDING longer than the TTL: the upload died somewhere between
+     * ALLOC and COMMIT (client gone, PUT or REPLICATE failed). Their names become free again and
+     * whatever copies the allocated nodes already wrote are dropped. A COMMIT that arrives later
+     * is refused, and the node that sent it deletes its copy.
+     */
+    void collectPending() {
+        try {
+            for (FileMeta file : metadata.removePendingBefore(Instant.now().minus(pendingTtl))) {
+                System.out.printf("[gc] %s (%s) PENDING for more than %d s, removed%n",
+                        file.id(), file.name(), pendingTtl.toSeconds());
+                dropCopies(file);
+            }
+        } catch (RuntimeException e) {
+            // An exception would cancel the scheduled task for good.
+            System.err.println("[gc] failed: " + e);
+        }
+    }
+
+    @Override
+    public void close() {
+        if (scheduler != null) {
+            scheduler.shutdownNow();
+            scheduler = null;
+        }
     }
 
     public MetadataStore metadata() {

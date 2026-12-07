@@ -29,7 +29,7 @@ Operațiile pe care le poate face un utilizator din client. Pașii interni (aloc
 | `status` | `PENDING` / `COMMITTED` | `PENDING` după `ALLOC`, `COMMITTED` după `COMMIT`. |
 | `createdAt` | timestamp | Momentul `ALLOC`. |
 
-Un fișier `PENDING` care nu primește `COMMIT` în 60 s este șters. Doar fișierele `COMMITTED` apar la `LIST` și `LOCATE`.
+Un fișier `PENDING` care nu primește `COMMIT` în 60 s este șters: coordonatorul verifică la fiecare 5 s, îl scoate din metadate (numele devine din nou liber) și trimite `DROP` nodurilor alocate, în caz că apucaseră să scrie octeții. Un `COMMIT` care sosește după aceea primește `ERROR`, iar nodul își șterge copia. Doar fișierele `COMMITTED` apar la `LIST` și `LOCATE`.
 
 ### Nod 
 
