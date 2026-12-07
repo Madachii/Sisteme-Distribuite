@@ -56,6 +56,10 @@ public final class StorageNode implements AutoCloseable {
 
             discovery = new Discovery(config, membership);
             discovery.start();
+
+            if (coordinator != null) {
+                coordinator.start();
+            }
         } catch (IOException e) {
             close();
             throw e;
@@ -200,6 +204,10 @@ public final class StorageNode implements AutoCloseable {
 
     @Override
     public void close() {
+        if (coordinator != null) {
+            coordinator.close();
+        }
+
         if (discovery != null) {
             discovery.close();
             discovery = null;
