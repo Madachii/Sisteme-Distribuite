@@ -92,7 +92,7 @@ coordonator → nod A    OK
 nod A → client         STORED
 ```
 
-Dacă `REPLICATE` eșuează, nodul A răspunde clientului cu `ERROR` și nu trimite `COMMIT`. Dacă `COMMIT` eșuează (niciun coordonator `ACTIV`, sau fișierul nu a fost alocat ori a expirat), nodul A își șterge copia și răspunde clientului cu `ERROR`. Checksum-ul merge în `COMMIT` pentru că coordonatorul nu vede niciodată octeții, dar îl afișează la `LOCATE`.
+Dacă `REPLICATE` eșuează, nodul A răspunde clientului cu `ERROR` și nu trimite `COMMIT`. Dacă `COMMIT` eșuează (niciun coordonator `ACTIV`, sau fișierul nu a fost alocat ori a expirat), nodul A își șterge copia, îi trimite `DROP` nodului B pentru copia lui și răspunde clientului cu `ERROR`. Checksum-ul merge în `COMMIT` pentru că coordonatorul nu vede niciodată octeții, dar îl afișează la `LOCATE`.
 
 Răspunsul la `DISCOVER` se numește `MEMBERS`, nu `NODES`, pentru că `NODES` este răspunsul la `ALLOC` și are altă formă. La `DEL`, coordonatorul scoate fișierul din metadate, răspunde `OK` și abia apoi trimite `DROP` fiecărui nod care are o copie, ca nodurile să șteargă octeții. Un nod `CAZUT` sau care nu răspunde păstrează o copie orfană, dar nicio metadată nu mai arată spre ea. `DROP` e separat de `DEL` pentru că și coordonatorul e nod de stocare: `DEL` trimis lui înseamnă mereu operația clientului.
 
@@ -111,6 +111,14 @@ Fiecare nod ascultă grupul și actualizează tabelul de noduri (membership), pe
 - `ACTIV`: heartbeat-urile lui sosesc;
 - `SUSPECT`: tăcerea depășește pragul adaptiv al nodului: media plus de 4 ori abaterea standard a ultimelor 100 de intervale dintre heartbeat-urile lui. Până se strâng 10 intervale se folosește pragul fix `--suspect` ms (implicit 4000, adică 2 heartbeat-uri pierdute). Un interval care s-a terminat în `CAZUT` nu intră în statistică, fiindcă e o pană, nu ritmul normal;
 - `CAZUT`: nu a sosit niciun heartbeat de `--fail` ms (implicit 6000, adică 3 heartbeat-uri pierdute).
+
+La oprirea normală (Ctrl+C), nodul încetează să trimită heartbeat-uri și trimite o singură dată în grup:
+
+```
+BYE <nodeId>
+```
+
+Celelalte noduri îl trec imediat în `CAZUT`, fără să mai aștepte `--fail` ms. Un `BYE` pierdut nu strică nimic: nodul ajunge oricum `CAZUT` după timeout.
 
 Orice heartbeat nou readuce nodul în `ACTIV`. Un nod repornit are alt ID, deci un nod `CAZUT` care revine cu același ID nu a căzut de fapt (a fost înghețat sau s-au pierdut pachete), iar declarația a fost greșită. Coordonatorul răspunde la `DISCOVER` din acest tabel și alege la `ALLOC` doar noduri `ACTIV` cu `freeBytes` cel puțin cât dimensiunea fișierului.
 
