@@ -19,6 +19,7 @@ public final class Messages {
 
         return switch (MessageType.from(tag)) {
             case HEARTBEAT -> Heartbeat.decode(body);
+            case BYE -> Bye.decode(body);
             case PUT -> Put.decode(body);
             case REPLICATE -> Replicate.decode(body);
             case GET -> Get.decode(body);
