@@ -13,6 +13,7 @@ import ro.ubm.distfs.common.message.Message;
 import ro.ubm.distfs.common.message.NotFound;
 import ro.ubm.distfs.common.message.Ok;
 import ro.ubm.distfs.common.message.Put;
+import ro.ubm.distfs.common.message.Replicate;
 import ro.ubm.distfs.common.message.Stored;
 import ro.ubm.distfs.coordinator.Coordinator;
 
@@ -97,6 +98,7 @@ public final class StorageNode implements AutoCloseable {
 
         switch (request) {
             case Put put -> handlePut(put, connection);
+            case Replicate replicate -> handleReplicate(replicate, connection);
             case Get get -> handleGet(get, connection);
             case Drop drop -> handleDrop(drop, connection);
             default -> connection.send(new Error("Unknown message: " + request.type()));
@@ -113,7 +115,17 @@ public final class StorageNode implements AutoCloseable {
         }
         System.out.printf("[put] stored %s (%s, %d bytes)%n", put.fileId(), put.name(), put.size());
 
-        // TODO(#28): forward to put.nextNode() as REPLICATE; on failure answer ERROR without COMMIT.
+        if (put.nextNode() != null) {
+            try {
+                replicate(put);
+            } catch (IOException e) {
+                // No COMMIT: the coordinator drops the PENDING file after 60 s, so this copy goes too.
+                System.err.printf("[replicate] %s to %s failed: %s%n", put.fileId(), put.nextNode(), e.getMessage());
+                store.delete(put.fileId());
+                connection.send(new Error("REPLICATE to " + put.nextNode() + " failed: " + e.getMessage()));
+                return;
+            }
+        }
 
         // The client only hears STORED once the coordinator has the file as COMMITTED, so a
         // file is never reported stored while it could still vanish from the metadata.
@@ -122,11 +134,56 @@ public final class StorageNode implements AutoCloseable {
         } catch (IOException e) {
             System.err.printf("[commit] %s failed: %s%n", put.fileId(), e.getMessage());
             store.delete(put.fileId()); // nobody will ever ask for these bytes
+            if (put.nextNode() != null) {
+                dropReplica(put); // nor for the copy on the next node
+            }
             connection.send(new Error("COMMIT failed: " + e.getMessage()));
             return;
         }
 
         connection.send(new Stored());
+    }
+
+    /**
+     * Sends the copy this node just wrote to {@code put.nextNode()} as REPLICATE. The bytes come
+     * from the local file, so only a file whose checksum already matched is forwarded.
+     */
+    private void replicate(Put put) throws IOException {
+        Path path = store.find(put.fileId());
+        if (path == null) {
+            throw new IOException("local copy of " + put.fileId() + " is gone");
+        }
+
+        try (Connection next = Connection.open(addressOf(put.nextNode()));
+             InputStream fileIn = Files.newInputStream(path)) {
+            next.send(Replicate.of(put), fileIn, put.size());
+            // TODO(#30): wait for STORED from the next node before COMMIT; ERROR means no COMMIT.
+        }
+        System.out.printf("[replicate] sent %s to %s%n", put.fileId(), put.nextNode());
+    }
+
+    // Best effort: if the next node is unreachable its copy stays, but no metadata points to it.
+    private void dropReplica(Put put) {
+        try (Connection next = Connection.open(addressOf(put.nextNode()))) {
+            next.send(new Drop(put.fileId()));
+            next.receive();
+        } catch (IOException e) {
+            System.err.printf("[drop] %s on %s failed: %s%n", put.fileId(), put.nextNode(), e.getMessage());
+        }
+    }
+
+    // REPLICATE <fileId> <name> <size> <sha256>
+    private void handleReplicate(Replicate replicate, Connection connection) throws IOException {
+        try {
+            store.write(replicate.fileId(), connection.body(), replicate.size(), replicate.checksum());
+        } catch (IOException e) {
+            System.err.printf("[replicate] %s not stored: %s%n", replicate.fileId(), e.getMessage());
+            // TODO(#30): answer ERROR to the primary node
+            return;
+        }
+        System.out.printf("[replicate] stored %s (%s, %d bytes)%n",
+                replicate.fileId(), replicate.name(), replicate.size());
+        // TODO(#30): answer STORED to the primary node
     }
 
     /**
@@ -160,14 +217,20 @@ public final class StorageNode implements AutoCloseable {
 
     // host:port as sent in PUT -> the ID of the node listening there
     private UUID nodeAt(String hostPort) throws IOException {
+        InetSocketAddress address = addressOf(hostPort);
+        return membership.findByAddress(address.getHostString(), address.getPort())
+                .map(member -> member.heartbeat().node().id())
+                .orElseThrow(() -> new IOException("no known node at " + hostPort));
+    }
+
+    // host:port as sent in PUT -> an address to dial
+    private static InetSocketAddress addressOf(String hostPort) throws IOException {
         int colon = hostPort.lastIndexOf(':');
         try {
             String host = hostPort.substring(0, colon);
             int port = Integer.parseInt(hostPort.substring(colon + 1));
-            return membership.findByAddress(host, port)
-                    .map(member -> member.heartbeat().node().id())
-                    .orElseThrow(() -> new IOException("no known node at " + hostPort));
-        } catch (IndexOutOfBoundsException | NumberFormatException e) {
+            return InetSocketAddress.createUnresolved(host, port);
+        } catch (IndexOutOfBoundsException | IllegalArgumentException e) {
             throw new IOException("bad node address " + hostPort, e);
         }
     }
