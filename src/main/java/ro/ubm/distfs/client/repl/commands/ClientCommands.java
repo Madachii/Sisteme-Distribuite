@@ -38,15 +38,8 @@ public final class ClientCommands {
                         Arg.optional("limit"),
                         Arg.optional("offset")
                 ),
-                NotImplementedCommand.of(
-                        "del",
-                        "Delete a file",
-                        Arg.required("name|id")
-                ),
-                NotImplementedCommand.of(
-                        "discover",
-                        "List cluster nodes"
-                )
+                new DelCommand(session),
+                new DiscoverCommand(session)
         );
     }
 }

@@ -9,6 +9,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -114,6 +115,26 @@ public final class Membership {
         return members.values().stream()
                 .sorted(Comparator.comparing(member -> member.heartbeat().node().id()))
                 .toList();
+    }
+
+    /**
+     * The ACTIV coordinator, if this node currently hears one.
+     */
+    public Optional<Member> coordinator() {
+        return members().stream()
+                .filter(member -> member.heartbeat().role() == Role.COORDINATOR)
+                .filter(member -> member.health() == Health.ACTIV)
+                .findFirst();
+    }
+
+    /**
+     * The node listening for TCP at {@code host:tcpPort}, whatever its health.
+     */
+    public Optional<Member> findByAddress(String host, int tcpPort) {
+        return members().stream()
+                .filter(member -> member.heartbeat().node().host().equals(host))
+                .filter(member -> member.heartbeat().node().tcpPort() == tcpPort)
+                .findFirst();
     }
 
     /**
