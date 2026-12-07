@@ -2,6 +2,7 @@ package ro.ubm.distfs.node;
 
 import ro.ubm.distfs.common.Connection;
 import ro.ubm.distfs.common.Protocol;
+import ro.ubm.distfs.common.Role;
 import ro.ubm.distfs.common.TcpServer;
 import ro.ubm.distfs.common.message.Error;
 import ro.ubm.distfs.common.message.File;
@@ -10,6 +11,7 @@ import ro.ubm.distfs.common.message.Message;
 import ro.ubm.distfs.common.message.NotFound;
 import ro.ubm.distfs.common.message.Put;
 import ro.ubm.distfs.common.message.Stored;
+import ro.ubm.distfs.coordinator.Coordinator;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -19,12 +21,14 @@ import java.nio.file.Path;
 /**
  * A storage node: the file store, the membership view, discovery and the messages it serves.
  * The sockets themselves belong to {@link TcpServer} and {@link Discovery}; this class only
- * decides what a request means.
+ * decides what a request means. A node started with {@code --role COORDINATOR} also runs a
+ * {@link Coordinator}, which gets every request first.
  */
 public final class StorageNode implements AutoCloseable {
 
     private final NodeConfig config;
     private final Membership membership;
+    private final Coordinator coordinator;
 
     private TcpServer tcp;
     private Discovery discovery;
@@ -33,6 +37,7 @@ public final class StorageNode implements AutoCloseable {
     public StorageNode(NodeConfig config) {
         this.config = config;
         this.membership = new Membership(config.suspectAfter(), config.failAfter());
+        this.coordinator = config.role() == Role.COORDINATOR ? new Coordinator(membership) : null;
     }
 
     public void start() throws IOException {
@@ -75,6 +80,10 @@ public final class StorageNode implements AutoCloseable {
     }
 
     private void serve(Message request, Connection connection) throws IOException {
+        if (coordinator != null && coordinator.handle(request, connection)) {
+            return;
+        }
+
         switch (request) {
             case Put put -> handlePut(put, connection);
             case Get get -> handleGet(get, connection);
