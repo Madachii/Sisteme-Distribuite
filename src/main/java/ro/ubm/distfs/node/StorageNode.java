@@ -5,6 +5,7 @@ import ro.ubm.distfs.common.Protocol;
 import ro.ubm.distfs.common.Role;
 import ro.ubm.distfs.common.TcpServer;
 import ro.ubm.distfs.common.message.Commit;
+import ro.ubm.distfs.common.message.Drop;
 import ro.ubm.distfs.common.message.Error;
 import ro.ubm.distfs.common.message.File;
 import ro.ubm.distfs.common.message.Get;
@@ -93,6 +94,7 @@ public final class StorageNode implements AutoCloseable {
         switch (request) {
             case Put put -> handlePut(put, connection);
             case Get get -> handleGet(get, connection);
+            case Drop drop -> handleDrop(drop, connection);
             default -> connection.send(new Error("Unknown message: " + request.type()));
         }
     }
@@ -184,6 +186,16 @@ public final class StorageNode implements AutoCloseable {
             connection.send(new File(size, checksum), fileIn, size);
         }
         System.out.printf("[get] sent %s (%d bytes)%n", get.fileId(), size);
+    }
+
+    // DROP <fileId>
+    private void handleDrop(Drop drop, Connection connection) throws IOException {
+        if (store.delete(drop.fileId())) {
+            System.out.printf("[drop] deleted %s%n", drop.fileId());
+            connection.send(new Ok());
+        } else {
+            connection.send(new NotFound());
+        }
     }
 
     @Override

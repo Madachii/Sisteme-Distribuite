@@ -76,6 +76,7 @@ Fiecare cerere este o linie de text terminată cu `\n`: numele mesajului, apoi c
 | GET | client → nod | ID fișier | antet cu dimensiunea + octeții, sau NOT_FOUND |
 | LIST | client → coordonator | limit (implicit 100), offset | LIST cu metadatele fișierelor, sau ERROR |
 | DEL | client → coordonator | nume sau ID | OK sau NOT_FOUND |
+| DROP | coordonator → nod | ID fișier | OK sau NOT_FOUND |
 | DISCOVER | client → coordonator | — | MEMBERS cu, pentru fiecare nod: ID, host, port TCP, rol, health, spațiu liber, ms de la ultimul heartbeat; sau ERROR |
 
 Exemplu de încărcare:
@@ -93,7 +94,9 @@ nod A → client         STORED
 
 Dacă `REPLICATE` eșuează, nodul A răspunde clientului cu `ERROR` și nu trimite `COMMIT`. Dacă `COMMIT` eșuează (niciun coordonator `ACTIV`, sau fișierul nu a fost alocat ori a expirat), nodul A își șterge copia și răspunde clientului cu `ERROR`. Checksum-ul merge în `COMMIT` pentru că coordonatorul nu vede niciodată octeții, dar îl afișează la `LOCATE`.
 
-Răspunsul la `DISCOVER` se numește `MEMBERS`, nu `NODES`, pentru că `NODES` este răspunsul la `ALLOC` și are altă formă. Clientul află adresa coordonatorului din `--coordinator host:port` (implicit `localhost:7001`, primul nod din `scripts/start-local.sh`).
+Răspunsul la `DISCOVER` se numește `MEMBERS`, nu `NODES`, pentru că `NODES` este răspunsul la `ALLOC` și are altă formă. La `DEL`, coordonatorul scoate fișierul din metadate, răspunde `OK` și abia apoi trimite `DROP` fiecărui nod care are o copie, ca nodurile să șteargă octeții. Un nod `CAZUT` sau care nu răspunde păstrează o copie orfană, dar nicio metadată nu mai arată spre ea. `DROP` e separat de `DEL` pentru că și coordonatorul e nod de stocare: `DEL` trimis lui înseamnă mereu operația clientului.
+
+Clientul află adresa coordonatorului din `--coordinator host:port` (implicit `localhost:7001`, primul nod din `scripts/start-local.sh`).
 
 ### UDP multicast (nod → toate nodurile)
 

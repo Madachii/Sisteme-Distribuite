@@ -1,7 +1,7 @@
 package ro.ubm.distfs.common.message;
 
 /**
- * {@code NOT_FOUND} - the node does not hold the requested file.
+ * {@code NOT_FOUND} - the node, or the coordinator, does not know the requested file.
  */
 public record NotFound() implements Message {
 

@@ -4,6 +4,7 @@ import com.github.f4b6a3.uuid.UuidCreator;
 import ro.ubm.distfs.common.AtomicFile;
 import ro.ubm.distfs.common.Connection;
 import ro.ubm.distfs.common.Protocol;
+import ro.ubm.distfs.common.message.Del;
 import ro.ubm.distfs.common.message.Discover;
 import ro.ubm.distfs.common.message.Error;
 import ro.ubm.distfs.common.message.File;
@@ -11,6 +12,7 @@ import ro.ubm.distfs.common.message.Get;
 import ro.ubm.distfs.common.message.Members;
 import ro.ubm.distfs.common.message.Message;
 import ro.ubm.distfs.common.message.NotFound;
+import ro.ubm.distfs.common.message.Ok;
 import ro.ubm.distfs.common.message.Put;
 import ro.ubm.distfs.common.message.Stored;
 
@@ -74,6 +76,29 @@ public final class Client {
             }
             if (reply instanceof Error error) {
                 throw new IOException("Coordinator refused DISCOVER: " + error.reason());
+            }
+            throw new IOException("Unexpected reply: " + reply.encode());
+        }
+    }
+
+    /**
+     * Deletes a file from the cluster.
+     *
+     * @return false if the coordinator has no such file
+     */
+    public boolean delete(InetSocketAddress coordinator, String nameOrId) throws IOException {
+        try (Connection connection = Connection.open(coordinator)) {
+            connection.send(new Del(nameOrId));
+
+            Message reply = connection.receive();
+            if (reply instanceof Ok) {
+                return true;
+            }
+            if (reply instanceof NotFound) {
+                return false;
+            }
+            if (reply instanceof Error error) {
+                throw new IOException("Coordinator refused DEL: " + error.reason());
             }
             throw new IOException("Unexpected reply: " + reply.encode());
         }
