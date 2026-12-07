@@ -145,8 +145,11 @@ public final class StorageNode implements AutoCloseable {
     }
 
     /**
-     * Sends the copy this node just wrote to {@code put.nextNode()} as REPLICATE. The bytes come
-     * from the local file, so only a file whose checksum already matched is forwarded.
+     * Sends the copy this node just wrote to {@code put.nextNode()} as REPLICATE and waits for
+     * its STORED. The bytes come from the local file, so only a file whose checksum already
+     * matched is forwarded. Returning normally means the second copy is on disk, so COMMIT may follow.
+     *
+     * @throws IOException if the next node cannot be reached or does not answer STORED
      */
     private void replicate(Put put) throws IOException {
         Path path = store.find(put.fileId());
@@ -154,12 +157,19 @@ public final class StorageNode implements AutoCloseable {
             throw new IOException("local copy of " + put.fileId() + " is gone");
         }
 
+        Message reply;
         try (Connection next = Connection.open(addressOf(put.nextNode()));
              InputStream fileIn = Files.newInputStream(path)) {
             next.send(Replicate.of(put), fileIn, put.size());
-            // TODO(#30): wait for STORED from the next node before COMMIT; ERROR means no COMMIT.
+            reply = next.receive();
         }
-        System.out.printf("[replicate] sent %s to %s%n", put.fileId(), put.nextNode());
+
+        switch (reply) {
+            case Stored ignored ->
+                    System.out.printf("[replicate] %s confirmed STORED by %s%n", put.fileId(), put.nextNode());
+            case Error error -> throw new IOException(error.reason());
+            default -> throw new IOException("unexpected reply " + reply.encode());
+        }
     }
 
     // Best effort: if the next node is unreachable its copy stays, but no metadata points to it.
@@ -172,18 +182,18 @@ public final class StorageNode implements AutoCloseable {
         }
     }
 
-    // REPLICATE <fileId> <name> <size> <sha256>
+    // REPLICATE <fileId> <name> <size> <sha256> -> STORED once the copy is on disk, or ERROR
     private void handleReplicate(Replicate replicate, Connection connection) throws IOException {
         try {
             store.write(replicate.fileId(), connection.body(), replicate.size(), replicate.checksum());
         } catch (IOException e) {
             System.err.printf("[replicate] %s not stored: %s%n", replicate.fileId(), e.getMessage());
-            // TODO(#30): answer ERROR to the primary node
+            connection.send(new Error(e.getMessage()));
             return;
         }
         System.out.printf("[replicate] stored %s (%s, %d bytes)%n",
                 replicate.fileId(), replicate.name(), replicate.size());
-        // TODO(#30): answer STORED to the primary node
+        connection.send(new Stored());
     }
 
     /**
