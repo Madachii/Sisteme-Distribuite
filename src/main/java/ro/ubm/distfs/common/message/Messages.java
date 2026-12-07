@@ -25,6 +25,8 @@ public final class Messages {
             case FILE -> File.decode(body);
             case NOT_FOUND -> NotFound.decode(body);
             case ERROR -> Error.decode(body);
+            case COMMIT -> Commit.decode(body);
+            case OK -> Ok.decode(body);
         };
     }
 }

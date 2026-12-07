@@ -46,6 +46,10 @@ final class FieldReader {
         return UUID.fromString(nextString());
     }
 
+    boolean hasNext() {
+        return index < fields.length;
+    }
+
     String nextOptionalString() {
         return index < fields.length ? fields[index++] : null;
     }
