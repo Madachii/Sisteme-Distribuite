@@ -43,6 +43,7 @@ public final class Membership {
     private final Duration failAfter;
     private final Map<UUID, Member> members = new ConcurrentHashMap<>();
     private final Map<UUID, IntervalWindow> intervals = new ConcurrentHashMap<>();
+    private volatile Runnable onCoordinatorLost;
 
     public Membership(Duration suspectAfter, Duration failAfter) {
         Objects.requireNonNull(suspectAfter, "suspectAfter");
@@ -85,15 +86,31 @@ public final class Membership {
     }
 
     /**
+     * Registers a listener invoked whenever a COORDINATOR node transitions to CAZUT.
+     */
+    public void setOnCoordinatorLost(Runnable onCoordinatorLost) {
+        this.onCoordinatorLost = onCoordinatorLost;
+    }
+
+    /**
      * A node announced that it is stopping normally: it is CAZUT now, without waiting for the timeouts.
      * A BYE from a node never heard from is ignored.
      */
     public void onBye(Bye bye) {
-        Member member = members.computeIfPresent(bye.nodeId(), (id, current) ->
-                current.health() == Health.CAZUT ? current : new Member(current.heartbeat(), current.lastSeen(), Health.CAZUT));
+        boolean[] transitioned = {false};
+        Member member = members.computeIfPresent(bye.nodeId(), (id, current) -> {
+            if (current.health() == Health.CAZUT) {
+                return current;
+            }
+            transitioned[0] = true;
+            return new Member(current.heartbeat(), current.lastSeen(), Health.CAZUT);
+        });
 
-        if (member != null) {
+        if (member != null && transitioned[0]) {
             log(member.heartbeat(), "CAZUT: a trimis BYE (oprire normala)");
+            if (member.heartbeat().role() == Role.COORDINATOR) {
+                notifyCoordinatorLost();
+            }
         }
     }
 
@@ -118,6 +135,9 @@ public final class Membership {
                 String reason = next + ": niciun heartbeat de " + silence.toMillis() + " ms (prag "
                         + (next == Health.CAZUT ? failAfter.toMillis() : suspectMs) + " ms)";
                 log(member.heartbeat(), reason);
+                if (next == Health.CAZUT && member.heartbeat().role() == Role.COORDINATOR) {
+                    notifyCoordinatorLost();
+                }
             }
         }
     }
@@ -161,6 +181,13 @@ public final class Membership {
             return suspectAfter.toMillis();
         }
         return (long) Math.ceil(window.threshold(SIGMAS));
+    }
+
+    private void notifyCoordinatorLost() {
+        Runnable listener = onCoordinatorLost;
+        if (listener != null) {
+            listener.run();
+        }
     }
 
     private IntervalWindow windowOf(UUID nodeId) {

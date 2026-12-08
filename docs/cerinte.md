@@ -78,6 +78,8 @@ Fiecare cerere este o linie de text terminată cu `\n`: numele mesajului, apoi c
 | DEL | client → coordonator | nume sau ID | OK sau NOT_FOUND |
 | DROP | coordonator → nod | ID fișier | OK sau NOT_FOUND |
 | DISCOVER | client → coordonator | — | MEMBERS cu, pentru fiecare nod: ID, host, port TCP, rol, health, spațiu liber, ms de la ultimul heartbeat; sau ERROR |
+| ELECTION | nod → nod (ID mai mare) | ID-ul inițiatorului | OK (dacă receptorul este activ și preia alegerea) |
+| COORDINATOR | nod ales → toate nodurile | ID-ul noului coordonator | OK |
 
 Exemplu de încărcare:
 
@@ -119,6 +121,15 @@ BYE <nodeId>
 ```
 
 Celelalte noduri îl trec imediat în `CAZUT`, fără să mai aștepte `--fail` ms. Un `BYE` pierdut nu strică nimic: nodul ajunge oricum `CAZUT` după timeout.
+
+### Alegerea coordonatorului (algoritmul Bully)
+
+Când coordonatorul curent trece în `CAZUT` (prin `BYE` sau după `--fail` ms), nodurile rămase pornesc o alegere Bully pe baza ID-ului (`UUID`):
+
+- Fiecare nod trimite `ELECTION <nodeId>` prin TCP tuturor nodurilor cunoscute cu ID mai mare care nu sunt `CAZUT`.
+- Un nod activ care primește `ELECTION` răspunde `OK` și pornește propria alegere.
+- Dacă niciun nod cu ID mai mare nu răspunde `OK`, nodul câștigă: pornește componenta `Coordinator`, își actualizează rolul în `COORDINATOR` (inclusiv în heartbeat-uri) și trimite `COORDINATOR <nodeId>` tuturor celorlalte noduri.
+- Un nod care primește `COORDINATOR` de la alt ID renunță la rolul de coordonator dacă îl avea (evitând split-brain).
 
 Orice heartbeat nou readuce nodul în `ACTIV`. Un nod repornit are alt ID, deci un nod `CAZUT` care revine cu același ID nu a căzut de fapt (a fost înghețat sau s-au pierdut pachete), iar declarația a fost greșită. Coordonatorul răspunde la `DISCOVER` din acest tabel și alege la `ALLOC` doar noduri `ACTIV` cu `freeBytes` cel puțin cât dimensiunea fișierului.
 
