@@ -35,6 +35,8 @@ public final class Messages {
             case DROP -> Drop.decode(body);
             case LIST -> ListFiles.decode(body);
             case FILES -> FileList.decode(body);
+            case LOCATE -> Locate.decode(body);
+            case LOCATIONS -> Locations.decode(body);
         };
     }
 }

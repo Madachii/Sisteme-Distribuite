@@ -20,7 +20,9 @@ public enum MessageType {
     DEL,
     DROP,
     LIST,
-    FILES;
+    FILES,
+    LOCATE,
+    LOCATIONS;
 
     public static MessageType from(String token) {
         for (MessageType type : values()) {

@@ -1,6 +1,7 @@
 package ro.ubm.distfs.client;
 
 import ro.ubm.distfs.common.message.FileList;
+import ro.ubm.distfs.common.message.Locations;
 import ro.ubm.distfs.common.message.Members;
 
 import java.io.IOException;
@@ -10,6 +11,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -48,10 +50,18 @@ public final class ClientSession {
         return client.list(coordinator, limit, offset);
     }
 
+    public Optional<Locations> locate(String nameOrId) throws IOException {
+        return client.locate(coordinator, nameOrId);
+    }
+
     public UUID put(String name, Path file) throws IOException {
         UUID id = client.put(node, name, file);
         uploaded.put(name, id);
         return id;
+    }
+
+    public boolean get(String nameOrId, Path destination) throws IOException {
+        return client.get(coordinator, nameOrId, destination);
     }
 
     public boolean get(UUID id, Path destination) throws IOException {
