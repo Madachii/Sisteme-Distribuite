@@ -2,6 +2,7 @@ package ro.ubm.distfs.coordinator;
 
 import ro.ubm.distfs.common.Connection;
 import ro.ubm.distfs.common.NodeInfo;
+import ro.ubm.distfs.common.message.Alloc;
 import ro.ubm.distfs.common.message.Commit;
 import ro.ubm.distfs.common.message.Del;
 import ro.ubm.distfs.common.message.Discover;
@@ -11,6 +12,7 @@ import ro.ubm.distfs.common.message.FileList;
 import ro.ubm.distfs.common.message.ListFiles;
 import ro.ubm.distfs.common.message.Members;
 import ro.ubm.distfs.common.message.Message;
+import ro.ubm.distfs.common.message.Nodes;
 import ro.ubm.distfs.common.message.NotFound;
 import ro.ubm.distfs.common.message.Ok;
 import ro.ubm.distfs.node.Membership;
@@ -19,6 +21,7 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -40,6 +43,8 @@ public final class Coordinator implements AutoCloseable {
 
     // How often PENDING files are checked; a file can outlive the TTL by at most this much.
     private static final Duration GC_INTERVAL = Duration.ofSeconds(5);
+
+    private static final int REPLICATION_FACTOR = 2;
 
     private final Membership membership;
     private final Duration pendingTtl;
@@ -110,8 +115,9 @@ public final class Coordinator implements AutoCloseable {
      * @return false if the message is not one the coordinator handles; nothing was sent then
      */
     public boolean handle(Message request, Connection connection) throws IOException {
-        // ALLOC and LOCATE are added here as they are implemented.
+        // LOCATE is added here as it is implemented.
         switch (request) {
+            case Alloc alloc -> handleAlloc(alloc, connection);
             case Commit commit -> handleCommit(commit, connection);
             case Discover ignored -> handleDiscover(connection);
             case Del del -> handleDel(del, connection);
@@ -121,6 +127,37 @@ public final class Coordinator implements AutoCloseable {
             }
         }
         return true;
+    }
+
+    // ALLOC <name> <size> -> NODES <fileId> <idA> <hostA:portA> <idB> <hostB:portB>
+    private void handleAlloc(Alloc alloc, Connection connection) throws IOException {
+        List<NodeInfo> chosen = membership.members().stream()
+                .filter(member -> member.health() == Membership.Health.ACTIV)
+                .filter(member -> member.heartbeat().freeBytes() >= alloc.size())
+                .sorted(Comparator.comparingLong((Membership.Member m) -> m.heartbeat().freeBytes()).reversed())
+                .limit(REPLICATION_FACTOR)
+                .map(member -> member.heartbeat().node())
+                .toList();
+
+        if (chosen.size() < REPLICATION_FACTOR) {
+            connection.send(new Error("Need " + REPLICATION_FACTOR + " ACTIV nodes with at least "
+                    + alloc.size() + " free bytes"));
+            return;
+        }
+
+        FileMeta file;
+        try {
+            List<UUID> replicaIds = chosen.stream().map(NodeInfo::id).toList();
+            file = metadata.allocate(alloc.name(), alloc.size(), replicaIds);
+        } catch (IllegalStateException e) {
+            connection.send(new Error(e.getMessage()));
+            return;
+        }
+
+        List<Nodes.Replica> replicas = chosen.stream().map(Nodes.Replica::of).toList();
+        System.out.printf("[alloc] %s (%s, %d bytes) -> %s%n", file.id(), file.name(), file.size(),
+                replicas.stream().map(Nodes.Replica::address).toList());
+        connection.send(new Nodes(file.id(), replicas));
     }
 
     // COMMIT <fileId> <sha256> <nodeId>...
