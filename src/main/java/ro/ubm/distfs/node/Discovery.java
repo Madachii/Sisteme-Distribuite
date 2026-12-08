@@ -1,5 +1,6 @@
 package ro.ubm.distfs.node;
 
+import ro.ubm.distfs.common.Role;
 import ro.ubm.distfs.common.message.Bye;
 import ro.ubm.distfs.common.message.Heartbeat;
 import ro.ubm.distfs.common.message.Message;
@@ -39,6 +40,7 @@ public final class Discovery implements AutoCloseable {
     private final Membership membership;
     private final InetSocketAddress group;
 
+    private volatile Role role;
     private MulticastSocket socket;
     private ScheduledExecutorService scheduler;
     private Thread receiver;
@@ -47,6 +49,19 @@ public final class Discovery implements AutoCloseable {
         this.config = config;
         this.membership = membership;
         this.group = new InetSocketAddress(config.multicastGroup(), config.multicastPort());
+        this.role = config.role();
+    }
+
+    /**
+     * Updates the role announced in heartbeats (e.g. after Bully election) and sends a heartbeat
+     * immediately so the cluster sees the new coordinator without waiting for the next tick.
+     */
+    public void setRole(Role role) {
+        this.role = role;
+        ScheduledExecutorService activeScheduler = scheduler;
+        if (activeScheduler != null && !activeScheduler.isShutdown()) {
+            activeScheduler.execute(this::sendHeartbeat);
+        }
     }
 
     public void start() throws IOException {
@@ -103,7 +118,7 @@ public final class Discovery implements AutoCloseable {
 
     private void sendHeartbeat() {
         long freeBytes = new File(".").getUsableSpace();
-        send(new Heartbeat(config.self(), config.role(), freeBytes), "heartbeat");
+        send(new Heartbeat(config.self(), role, freeBytes), "heartbeat");
     }
 
     // Tells the others this node is leaving, so they mark it CAZUT without waiting for --fail.
