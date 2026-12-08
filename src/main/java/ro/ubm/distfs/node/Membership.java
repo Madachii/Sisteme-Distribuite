@@ -132,6 +132,13 @@ public final class Membership {
     }
 
     /**
+     * Looks up one node by ID.
+     */
+    public Optional<Member> find(UUID id) {
+        return Optional.ofNullable(members.get(id));
+    }
+
+    /**
      * The ACTIV coordinator, if this node currently hears one.
      */
     public Optional<Member> coordinator() {

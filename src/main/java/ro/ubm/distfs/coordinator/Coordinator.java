@@ -9,6 +9,8 @@ import ro.ubm.distfs.common.message.Drop;
 import ro.ubm.distfs.common.message.Error;
 import ro.ubm.distfs.common.message.FileList;
 import ro.ubm.distfs.common.message.ListFiles;
+import ro.ubm.distfs.common.message.Locate;
+import ro.ubm.distfs.common.message.Locations;
 import ro.ubm.distfs.common.message.Members;
 import ro.ubm.distfs.common.message.Message;
 import ro.ubm.distfs.common.message.NotFound;
@@ -110,12 +112,13 @@ public final class Coordinator implements AutoCloseable {
      * @return false if the message is not one the coordinator handles; nothing was sent then
      */
     public boolean handle(Message request, Connection connection) throws IOException {
-        // ALLOC and LOCATE are added here as they are implemented.
+        // ALLOC is added here as it is implemented.
         switch (request) {
             case Commit commit -> handleCommit(commit, connection);
             case Discover ignored -> handleDiscover(connection);
             case Del del -> handleDel(del, connection);
             case ListFiles list -> handleList(list, connection);
+            case Locate locate -> handleLocate(locate, connection);
             default -> {
                 return false;
             }
@@ -159,6 +162,22 @@ public final class Coordinator implements AutoCloseable {
                 .toList();
 
         connection.send(new FileList(page.total(), files));
+    }
+
+    // LOCATE <name|id> -> LOCATIONS or NOT_FOUND
+    private void handleLocate(Locate locate, Connection connection) throws IOException {
+        FileMeta file = metadata.find(locate.nameOrId()).orElse(null);
+        if (file == null) {
+            connection.send(new NotFound());
+            return;
+        }
+
+        List<Locations.Replica> replicas = file.replicas().stream()
+                .flatMap(id -> membership.find(id).stream())
+                .map(member -> new Locations.Replica(member.heartbeat().node(), member.health().name()))
+                .toList();
+
+        connection.send(new Locations(file.id(), file.name(), file.size(), file.checksum(), replicas));
     }
 
     // DEL <name|id>

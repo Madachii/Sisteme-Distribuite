@@ -11,6 +11,8 @@ import ro.ubm.distfs.common.message.File;
 import ro.ubm.distfs.common.message.FileList;
 import ro.ubm.distfs.common.message.Get;
 import ro.ubm.distfs.common.message.ListFiles;
+import ro.ubm.distfs.common.message.Locate;
+import ro.ubm.distfs.common.message.Locations;
 import ro.ubm.distfs.common.message.Members;
 import ro.ubm.distfs.common.message.Message;
 import ro.ubm.distfs.common.message.NotFound;
@@ -23,7 +25,9 @@ import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -125,11 +129,80 @@ public final class Client {
     }
 
     /**
+     * Looks up a file's metadata and replica locations on the coordinator.
+     */
+    public Optional<Locations> locate(InetSocketAddress coordinator, String nameOrId) throws IOException {
+        try (Connection connection = Connection.open(coordinator)) {
+            connection.send(new Locate(nameOrId));
+
+            Message reply = connection.receive();
+            if (reply instanceof Locations locations) {
+                return Optional.of(locations);
+            }
+            if (reply instanceof NotFound) {
+                return Optional.empty();
+            }
+            if (reply instanceof Error error) {
+                throw new IOException("Coordinator refused LOCATE: " + error.reason());
+            }
+            throw new IOException("Unexpected reply: " + reply.encode());
+        }
+    }
+
+    /**
+     * Locates a file on the coordinator and downloads it from an available replica, falling back
+     * to another replica if one is unreachable or corrupted.
+     *
+     * @return false if the coordinator does not know the file
+     */
+    public boolean get(InetSocketAddress coordinator, String nameOrId, Path destination) throws IOException {
+        Locations locations = locate(coordinator, nameOrId).orElse(null);
+        if (locations == null) {
+            return false;
+        }
+        if (locations.replicas().isEmpty()) {
+            throw new IOException("No known replicas for " + nameOrId);
+        }
+
+        List<Locations.Replica> ordered = locations.replicas().stream()
+                .sorted(Comparator.comparingInt(replica -> healthRank(replica.health())))
+                .toList();
+
+        IOException lastFailure = null;
+        for (Locations.Replica replica : ordered) {
+            try {
+                if (get(replica.socketAddress(), locations.id(), locations.checksum(), destination)) {
+                    return true;
+                }
+            } catch (IOException e) {
+                lastFailure = e;
+            }
+        }
+
+        if (lastFailure != null) {
+            throw new IOException("All replicas failed for " + nameOrId + ": " + lastFailure.getMessage(), lastFailure);
+        }
+        throw new IOException("File missing on all known replicas for " + nameOrId);
+    }
+
+    private static int healthRank(String health) {
+        return switch (health) {
+            case "ACTIV" -> 0;
+            case "SUSPECT" -> 1;
+            default -> 2;
+        };
+    }
+
+    /**
      * Saves the file to {@code destination} only if its checksum matches the one sent by the node.
      *
      * @return false if the node does not have the file
      */
     public boolean get(InetSocketAddress node, UUID id, Path destination) throws IOException {
+        return get(node, id, null, destination);
+    }
+
+    private boolean get(InetSocketAddress node, UUID id, String expectedChecksum, Path destination) throws IOException {
         try (Connection connection = Connection.open(node)) {
 
             connection.send(new Get(id));
@@ -143,7 +216,10 @@ public final class Client {
             }
 
             long size = file.size();
-            String expected = file.checksum();
+            String expected = expectedChecksum != null ? expectedChecksum : file.checksum();
+            if (expectedChecksum != null && !file.checksum().equalsIgnoreCase(expectedChecksum)) {
+                throw new IOException("Replica checksum mismatch: expected " + expectedChecksum + ", got " + file.checksum());
+            }
 
             AtomicFile.write(destination, out -> connection.receiveBody(out, size, expected));
             return true;
