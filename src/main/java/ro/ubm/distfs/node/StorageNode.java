@@ -6,9 +6,11 @@ import ro.ubm.distfs.common.Role;
 import ro.ubm.distfs.common.TcpServer;
 import ro.ubm.distfs.common.message.Commit;
 import ro.ubm.distfs.common.message.Drop;
+import ro.ubm.distfs.common.message.Election;
 import ro.ubm.distfs.common.message.Error;
 import ro.ubm.distfs.common.message.File;
 import ro.ubm.distfs.common.message.Get;
+import ro.ubm.distfs.common.message.Leader;
 import ro.ubm.distfs.common.message.Message;
 import ro.ubm.distfs.common.message.NotFound;
 import ro.ubm.distfs.common.message.Ok;
@@ -36,8 +38,9 @@ public final class StorageNode implements AutoCloseable {
 
     private final NodeConfig config;
     private final Membership membership;
-    private final Coordinator coordinator;
+    private final BullyElection bully;
 
+    private volatile Coordinator coordinator;
     private TcpServer tcp;
     private Discovery discovery;
     private FileStore store;
@@ -46,6 +49,8 @@ public final class StorageNode implements AutoCloseable {
         this.config = config;
         this.membership = new Membership(config.suspectAfter(), config.failAfter());
         this.coordinator = config.role() == Role.COORDINATOR ? new Coordinator(membership) : null;
+        this.bully = new BullyElection(config.self().id(), membership, this::becomeCoordinator, this::stepDown);
+        this.membership.setOnCoordinatorLost(bully::triggerElection);
     }
 
     public void start() throws IOException {
@@ -91,8 +96,34 @@ public final class StorageNode implements AutoCloseable {
         return membership;
     }
 
+    public Role role() {
+        return coordinator != null ? Role.COORDINATOR : Role.NODE;
+    }
+
+    private synchronized void becomeCoordinator() {
+        if (coordinator == null) {
+            Coordinator elected = new Coordinator(membership);
+            elected.start();
+            coordinator = elected;
+        }
+        if (discovery != null) {
+            discovery.setRole(Role.COORDINATOR);
+        }
+    }
+
+    private synchronized void stepDown() {
+        if (coordinator != null) {
+            coordinator.close();
+            coordinator = null;
+        }
+        if (discovery != null) {
+            discovery.setRole(Role.NODE);
+        }
+    }
+
     private void serve(Message request, Connection connection) throws IOException {
-        if (coordinator != null && coordinator.handle(request, connection)) {
+        Coordinator activeCoordinator = coordinator;
+        if (activeCoordinator != null && activeCoordinator.handle(request, connection)) {
             return;
         }
 
@@ -101,6 +132,8 @@ public final class StorageNode implements AutoCloseable {
             case Replicate replicate -> handleReplicate(replicate, connection);
             case Get get -> handleGet(get, connection);
             case Drop drop -> handleDrop(drop, connection);
+            case Election election -> bully.onElection(election, connection);
+            case Leader leader -> bully.onLeader(leader, connection);
             default -> connection.send(new Error("Unknown message: " + request.type()));
         }
     }
@@ -277,8 +310,12 @@ public final class StorageNode implements AutoCloseable {
 
     @Override
     public void close() {
-        if (coordinator != null) {
-            coordinator.close();
+        bully.close();
+
+        Coordinator activeCoordinator = coordinator;
+        if (activeCoordinator != null) {
+            activeCoordinator.close();
+            coordinator = null;
         }
 
         if (discovery != null) {

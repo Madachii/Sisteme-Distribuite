@@ -20,6 +20,8 @@ public final class Messages {
         return switch (MessageType.from(tag)) {
             case HEARTBEAT -> Heartbeat.decode(body);
             case BYE -> Bye.decode(body);
+            case ELECTION -> Election.decode(body);
+            case COORDINATOR -> Leader.decode(body);
             case ALLOC -> Alloc.decode(body);
             case NODES -> Nodes.decode(body);
             case PUT -> Put.decode(body);

@@ -6,6 +6,8 @@ package ro.ubm.distfs.common.message;
 public enum MessageType {
     HEARTBEAT,
     BYE,
+    ELECTION,
+    COORDINATOR,
     ALLOC,
     NODES,
     PUT,

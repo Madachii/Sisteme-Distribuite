@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.time.Duration;
 
 /**
  * One TCP connection, carrying the single request and single response of {@link Protocol}.
@@ -35,6 +36,26 @@ public final class Connection implements AutoCloseable {
     public static Connection open(InetSocketAddress node) throws IOException {
         Socket socket = new Socket(node.getHostString(), node.getPort());
         try {
+            return new Connection(socket);
+        } catch (IOException e) {
+            try {
+                socket.close();
+            } catch (IOException closeFailure) {
+                e.addSuppressed(closeFailure);
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * Dials a node with a connect and read timeout.
+     */
+    public static Connection open(InetSocketAddress node, Duration timeout) throws IOException {
+        int ms = (int) Math.min(Integer.MAX_VALUE, Math.max(1, timeout.toMillis()));
+        Socket socket = new Socket();
+        try {
+            socket.connect(new InetSocketAddress(node.getHostString(), node.getPort()), ms);
+            socket.setSoTimeout(ms);
             return new Connection(socket);
         } catch (IOException e) {
             try {
