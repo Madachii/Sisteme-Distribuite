@@ -142,13 +142,15 @@ public final class Membership {
     }
 
     /**
-     * The node listening for TCP at {@code host:tcpPort}, whatever its health.
+     * The node listening for TCP at {@code host:tcpPort}, preferring ACTIV and newest node ID
+     * (in case a restarted node reused the same port).
      */
     public Optional<Member> findByAddress(String host, int tcpPort) {
-        return members().stream()
+        return members.values().stream()
                 .filter(member -> member.heartbeat().node().host().equals(host))
                 .filter(member -> member.heartbeat().node().tcpPort() == tcpPort)
-                .findFirst();
+                .min(Comparator.comparing(Member::health)
+                        .thenComparing(Comparator.comparing((Member m) -> m.heartbeat().node().id()).reversed()));
     }
 
     /**

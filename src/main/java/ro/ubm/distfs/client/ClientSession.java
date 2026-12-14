@@ -49,7 +49,7 @@ public final class ClientSession {
     }
 
     public UUID put(String name, Path file) throws IOException {
-        UUID id = client.put(node, name, file);
+        UUID id = client.put(coordinator, name, file);
         uploaded.put(name, id);
         return id;
     }
