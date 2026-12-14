@@ -9,11 +9,10 @@ public enum Role {
     COORDINATOR;
 
     public static Role from(String token) {
-        for (Role role : values()) {
-            if (role.name().equals(token)) {
-                return role;
-            }
+        try {
+            return valueOf(token);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Unknown role: " + token);
         }
-        throw new IllegalArgumentException("Unknown role: " + token);
     }
 }

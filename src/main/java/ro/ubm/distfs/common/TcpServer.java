@@ -1,8 +1,5 @@
 package ro.ubm.distfs.common;
 
-import ro.ubm.distfs.common.message.Error;
-import ro.ubm.distfs.common.message.Message;
-
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -30,7 +27,7 @@ public final class TcpServer implements AutoCloseable {
     private final int port;
     private final Handler handler;
 
-    private ServerSocket serverSocket;
+    private volatile ServerSocket serverSocket;
 
     public TcpServer(int port, Handler handler) {
         this.port = port;
@@ -69,7 +66,7 @@ public final class TcpServer implements AutoCloseable {
             try {
                 request = connection.receive();
             } catch (Connection.MalformedMessageException e) {
-                connection.send(new Error(e.getMessage()));
+                connection.send(new Message.Error(e.getMessage()));
                 return;
             }
 

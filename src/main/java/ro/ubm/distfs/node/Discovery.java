@@ -1,10 +1,7 @@
 package ro.ubm.distfs.node;
 
+import ro.ubm.distfs.common.Message;
 import ro.ubm.distfs.common.Role;
-import ro.ubm.distfs.common.message.Bye;
-import ro.ubm.distfs.common.message.Heartbeat;
-import ro.ubm.distfs.common.message.Message;
-import ro.ubm.distfs.common.message.Messages;
 
 import java.io.File;
 import java.io.IOException;
@@ -41,9 +38,9 @@ public final class Discovery implements AutoCloseable {
     private final InetSocketAddress group;
 
     private volatile Role role;
-    private MulticastSocket socket;
-    private ScheduledExecutorService scheduler;
-    private Thread receiver;
+    private volatile MulticastSocket socket;
+    private volatile ScheduledExecutorService scheduler;
+    private volatile Thread receiver;
 
     public Discovery(NodeConfig config, Membership membership) {
         this.config = config;
@@ -118,12 +115,12 @@ public final class Discovery implements AutoCloseable {
 
     private void sendHeartbeat() {
         long freeBytes = new File(".").getUsableSpace();
-        send(new Heartbeat(config.self(), role, freeBytes), "heartbeat");
+        send(new Message.Heartbeat(config.self(), role, freeBytes), "heartbeat");
     }
 
     // Tells the others this node is leaving, so they mark it CAZUT without waiting for --fail.
     private void sendBye() {
-        send(new Bye(config.self().id()), "bye");
+        send(new Message.Bye(config.self().id()), "bye");
         System.out.println("[discovery] sent BYE");
     }
 
@@ -153,9 +150,9 @@ public final class Discovery implements AutoCloseable {
 
             String message = new String(packet.getData(), 0, packet.getLength(), StandardCharsets.UTF_8);
             try {
-                switch (Messages.decode(message)) {
-                    case Heartbeat heartbeat -> membership.onHeartbeat(heartbeat);
-                    case Bye bye -> membership.onBye(bye);
+                switch (Message.decode(message)) {
+                    case Message.Heartbeat heartbeat -> membership.onHeartbeat(heartbeat);
+                    case Message.Bye bye -> membership.onBye(bye);
                     default -> { } // only heartbeats and byes travel over multicast
                 }
             } catch (IllegalArgumentException e) {

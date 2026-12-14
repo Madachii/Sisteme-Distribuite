@@ -1,8 +1,7 @@
 package ro.ubm.distfs.node;
 
+import ro.ubm.distfs.common.Message;
 import ro.ubm.distfs.common.Role;
-import ro.ubm.distfs.common.message.Bye;
-import ro.ubm.distfs.common.message.Heartbeat;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -21,14 +20,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * Any new heartbeat brings it back to ACTIV.
  *
  * <p>The adaptive threshold is the mean plus {@value #SIGMAS} standard deviations of the last
- * {@value #WINDOW} intervals between the node's heartbeats, so a node on a jittery network gets
- * more slack than one on a quiet network. Until {@value #MIN_SAMPLES} intervals have been seen
- * the fixed {@code suspectAfter} is used instead.</p>
+ * {@value #WINDOW} intervals between the node's heartbeats. Until {@value #MIN_SAMPLES} intervals
+ * have been seen the fixed {@code suspectAfter} is used instead.</p>
  */
 public final class Membership {
-
-    public static final Duration DEFAULT_SUSPECT_AFTER = Duration.ofSeconds(4);
-    public static final Duration DEFAULT_FAIL_AFTER = Duration.ofSeconds(6);
 
     static final int WINDOW = 100;
     static final double SIGMAS = 4;
@@ -36,7 +31,7 @@ public final class Membership {
 
     public enum Health { ACTIV, SUSPECT, CAZUT }
 
-    public record Member(Heartbeat heartbeat, Instant lastSeen, Health health) {
+    public record Member(Message.Heartbeat heartbeat, Instant lastSeen, Health health) {
     }
 
     private final Duration suspectAfter;
@@ -46,31 +41,21 @@ public final class Membership {
     private volatile Runnable onCoordinatorLost;
 
     public Membership(Duration suspectAfter, Duration failAfter) {
-        Objects.requireNonNull(suspectAfter, "suspectAfter");
-        Objects.requireNonNull(failAfter, "failAfter");
-
-        if (suspectAfter.isNegative() || suspectAfter.isZero()) {
-            throw new IllegalArgumentException("suspectAfter must be positive");
-        }
-        if (failAfter.compareTo(suspectAfter) <= 0) {
-            throw new IllegalArgumentException("failAfter must be greater than suspectAfter");
-        }
-
-        this.suspectAfter = suspectAfter;
-        this.failAfter = failAfter;
+        this.suspectAfter = Objects.requireNonNull(suspectAfter, "suspectAfter");
+        this.failAfter = Objects.requireNonNull(failAfter, "failAfter");
     }
 
-    public void onHeartbeat(Heartbeat heartbeat) {
+    public void onHeartbeat(Message.Heartbeat heartbeat) {
         Instant now = Instant.now();
         Member previous = members.put(
                 heartbeat.node().id(),
                 new Member(heartbeat, now, Health.ACTIV)
         );
 
-        // A gap that ended in CAZUT is an outage, not a sample of the heartbeat rhythm:
-        // counting it would inflate the threshold for a long time afterwards.
+        // A gap that ended in CAZUT is an outage, not a sample of the heartbeat rhythm.
         if (previous != null && previous.health() != Health.CAZUT) {
-            windowOf(heartbeat.node().id()).add(silenceMs(previous, now));
+            intervals.computeIfAbsent(heartbeat.node().id(), id -> new IntervalWindow(WINDOW))
+                    .add(silenceMs(previous, now));
         }
 
         if (previous == null) {
@@ -78,8 +63,6 @@ public final class Membership {
         } else if (previous.health() == Health.SUSPECT) {
             log(heartbeat, "ACTIV: a revenit din SUSPECT dupa " + silenceMs(previous, now) + " ms");
         } else if (previous.health() == Health.CAZUT) {
-            // A restarted node gets a new id, so the same id coming back means it never stopped.
-            // Log messages stay ASCII: the Windows console code page has no ă/ș/ț.
             log(heartbeat, "ACTIV: a revenit din CAZUT dupa " + silenceMs(previous, now)
                     + " ms, fara repornire -> declaratia CAZUT a fost gresita");
         }
@@ -93,10 +76,9 @@ public final class Membership {
     }
 
     /**
-     * A node announced that it is stopping normally: it is CAZUT now, without waiting for the timeouts.
-     * A BYE from a node never heard from is ignored.
+     * A node announced that it is stopping normally: it is CAZUT now, without waiting for timeouts.
      */
-    public void onBye(Bye bye) {
+    public void onBye(Message.Bye bye) {
         boolean[] transitioned = {false};
         Member member = members.computeIfPresent(bye.nodeId(), (id, current) -> {
             if (current.health() == Health.CAZUT) {
@@ -127,7 +109,7 @@ public final class Membership {
             Health next = healthAfter(silence, suspectMs);
 
             if (next.compareTo(member.health()) <= 0) {
-                continue; // only ACTIV -> SUSPECT -> CAZUT here; heartbeats bring nodes back
+                continue;
             }
 
             Member updated = new Member(member.heartbeat(), member.lastSeen(), next);
@@ -169,8 +151,7 @@ public final class Membership {
     }
 
     /**
-     * The node listening for TCP at {@code host:tcpPort}, preferring ACTIV and newest node ID
-     * (in case a restarted node reused the same port).
+     * The node listening for TCP at {@code host:tcpPort}, preferring ACTIV and newest node ID.
      */
     public Optional<Member> findByAddress(String host, int tcpPort) {
         return members.values().stream()
@@ -180,11 +161,7 @@ public final class Membership {
                         .thenComparing(Comparator.comparing((Member m) -> m.heartbeat().node().id()).reversed()));
     }
 
-    /**
-     * The silence in ms after which the node becomes SUSPECT: adaptive once enough intervals
-     * are known, the fixed {@code suspectAfter} before that.
-     */
-    public long suspectThresholdMs(UUID nodeId) {
+    private long suspectThresholdMs(UUID nodeId) {
         IntervalWindow window = intervals.get(nodeId);
         if (window == null || window.count() < MIN_SAMPLES) {
             return suspectAfter.toMillis();
@@ -197,10 +174,6 @@ public final class Membership {
         if (listener != null) {
             listener.run();
         }
-    }
-
-    private IntervalWindow windowOf(UUID nodeId) {
-        return intervals.computeIfAbsent(nodeId, id -> new IntervalWindow(WINDOW));
     }
 
     private Health healthAfter(Duration silence, long suspectMs) {
@@ -217,12 +190,54 @@ public final class Membership {
         return Duration.between(member.lastSeen(), now).toMillis();
     }
 
-    private static void log(Heartbeat heartbeat, String event) {
+    private static void log(Message.Heartbeat heartbeat, String event) {
         System.out.printf("[membership] %s %s:%d%s %s%n",
                 heartbeat.node().id(),
                 heartbeat.node().host(),
                 heartbeat.node().tcpPort(),
                 heartbeat.role() == Role.COORDINATOR ? " (coordinator)" : "",
                 event);
+    }
+
+    /**
+     * Circular window of the last {@code capacity} inter-heartbeat intervals for one node,
+     * maintaining running sum and sum of squares for O(1) mean + k * stddev.
+     */
+    private static final class IntervalWindow {
+
+        private final long[] intervals;
+        private int next;
+        private int count;
+        private long sum;
+        private double sumOfSquares;
+
+        IntervalWindow(int capacity) {
+            this.intervals = new long[capacity];
+        }
+
+        synchronized void add(long intervalMs) {
+            if (count == intervals.length) {
+                long dropped = intervals[next];
+                sum -= dropped;
+                sumOfSquares -= (double) dropped * dropped;
+            } else {
+                count++;
+            }
+
+            intervals[next] = intervalMs;
+            sum += intervalMs;
+            sumOfSquares += (double) intervalMs * intervalMs;
+            next = (next + 1) % intervals.length;
+        }
+
+        synchronized int count() {
+            return count;
+        }
+
+        synchronized double threshold(double k) {
+            double mean = (double) sum / count;
+            double variance = Math.max(0, sumOfSquares / count - mean * mean);
+            return mean + k * Math.sqrt(variance);
+        }
     }
 }

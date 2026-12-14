@@ -1,22 +1,10 @@
 package ro.ubm.distfs.node;
 
 import ro.ubm.distfs.common.Connection;
+import ro.ubm.distfs.common.Message;
 import ro.ubm.distfs.common.Protocol;
 import ro.ubm.distfs.common.Role;
 import ro.ubm.distfs.common.TcpServer;
-import ro.ubm.distfs.common.message.Commit;
-import ro.ubm.distfs.common.message.Drop;
-import ro.ubm.distfs.common.message.Election;
-import ro.ubm.distfs.common.message.Error;
-import ro.ubm.distfs.common.message.File;
-import ro.ubm.distfs.common.message.Get;
-import ro.ubm.distfs.common.message.Leader;
-import ro.ubm.distfs.common.message.Message;
-import ro.ubm.distfs.common.message.NotFound;
-import ro.ubm.distfs.common.message.Ok;
-import ro.ubm.distfs.common.message.Put;
-import ro.ubm.distfs.common.message.Replicate;
-import ro.ubm.distfs.common.message.Stored;
 import ro.ubm.distfs.coordinator.Coordinator;
 
 import java.io.IOException;
@@ -31,7 +19,7 @@ import java.util.UUID;
 /**
  * A storage node: the file store, the membership view, discovery and the messages it serves.
  * The sockets themselves belong to {@link TcpServer} and {@link Discovery}; this class only
- * decides what a request means. A node started with {@code --role COORDINATOR} also runs a
+ * decides what a request means. A node running as {@code COORDINATOR} also runs a
  * {@link Coordinator}, which gets every request first.
  */
 public final class StorageNode implements AutoCloseable {
@@ -41,8 +29,8 @@ public final class StorageNode implements AutoCloseable {
     private final BullyElection bully;
 
     private volatile Coordinator coordinator;
-    private TcpServer tcp;
-    private Discovery discovery;
+    private volatile TcpServer tcp;
+    private volatile Discovery discovery;
     private FileStore store;
 
     public StorageNode(NodeConfig config) {
@@ -92,14 +80,6 @@ public final class StorageNode implements AutoCloseable {
         }
     }
 
-    public Membership membership() {
-        return membership;
-    }
-
-    public Role role() {
-        return coordinator != null ? Role.COORDINATOR : Role.NODE;
-    }
-
     private synchronized void becomeCoordinator() {
         if (coordinator == null) {
             Coordinator elected = new Coordinator(membership);
@@ -128,145 +108,140 @@ public final class StorageNode implements AutoCloseable {
         }
 
         switch (request) {
-            case Put put -> handlePut(put, connection);
-            case Replicate replicate -> handleReplicate(replicate, connection);
-            case Get get -> handleGet(get, connection);
-            case Drop drop -> handleDrop(drop, connection);
-            case Election election -> bully.onElection(election, connection);
-            case Leader leader -> bully.onLeader(leader, connection);
-            default -> connection.send(new Error("Unknown message: " + request.type()));
+            case Message.Put put -> handlePut(put, connection);
+            case Message.Replicate replicate -> handleReplicate(replicate, connection);
+            case Message.Get get -> handleGet(get, connection);
+            case Message.Drop drop -> handleDrop(drop, connection);
+            case Message.Election election -> bully.onElection(election, connection);
+            case Message.Leader leader -> bully.onLeader(leader, connection);
+            default -> {
+                String tag = request.encode().split(" ", 2)[0];
+                connection.send(new Message.Error("Unknown message: " + tag));
+            }
         }
     }
 
     // PUT <fileId> <name> <size> <sha256> [<nextHost:port>]
-    private void handlePut(Put put, Connection connection) throws IOException {
+    private void handlePut(Message.Put put, Connection connection) throws IOException {
         try {
             store.write(put.fileId(), connection.body(), put.size(), put.checksum());
         } catch (IOException e) {
-            connection.send(new Error(e.getMessage()));
+            connection.send(new Message.Error(e.getMessage()));
             return;
         }
         System.out.printf("[put] stored %s (%s, %d bytes)%n", put.fileId(), put.name(), put.size());
 
-        if (put.nextNode() != null) {
+        InetSocketAddress nextAddress;
+        try {
+            nextAddress = put.nextNode() != null ? addressOf(put.nextNode()) : null;
+        } catch (IOException e) {
+            store.delete(put.fileId());
+            connection.send(new Message.Error(e.getMessage()));
+            return;
+        }
+
+        if (nextAddress != null) {
             try {
-                replicate(put);
+                replicate(put, nextAddress);
             } catch (IOException e) {
-                // No COMMIT: the coordinator drops the PENDING file after 60 s, so this copy goes too.
                 System.err.printf("[replicate] %s to %s failed: %s%n", put.fileId(), put.nextNode(), e.getMessage());
                 store.delete(put.fileId());
-                connection.send(new Error("REPLICATE to " + put.nextNode() + " failed: " + e.getMessage()));
+                connection.send(new Message.Error("REPLICATE to " + put.nextNode() + " failed: " + e.getMessage()));
                 return;
             }
         }
 
-        // The client only hears STORED once the coordinator has the file as COMMITTED, so a
-        // file is never reported stored while it could still vanish from the metadata.
+        // The client only hears STORED once the coordinator has the file as COMMITTED.
         try {
-            commit(put);
+            commit(put, nextAddress);
         } catch (IOException e) {
             System.err.printf("[commit] %s failed: %s%n", put.fileId(), e.getMessage());
-            store.delete(put.fileId()); // nobody will ever ask for these bytes
-            if (put.nextNode() != null) {
-                dropReplica(put); // nor for the copy on the next node
+            store.delete(put.fileId());
+            if (nextAddress != null) {
+                dropReplica(put.fileId(), nextAddress);
             }
-            connection.send(new Error("COMMIT failed: " + e.getMessage()));
+            connection.send(new Message.Error("COMMIT failed: " + e.getMessage()));
             return;
         }
 
-        connection.send(new Stored());
+        connection.send(new Message.Stored());
     }
 
     /**
-     * Sends the copy this node just wrote to {@code put.nextNode()} as REPLICATE and waits for
-     * its STORED. The bytes come from the local file, so only a file whose checksum already
-     * matched is forwarded. Returning normally means the second copy is on disk, so COMMIT may follow.
-     *
-     * @throws IOException if the next node cannot be reached or does not answer STORED
+     * Forwards the verified local copy to {@code nextAddress} as REPLICATE and awaits STORED.
      */
-    private void replicate(Put put) throws IOException {
+    private void replicate(Message.Put put, InetSocketAddress nextAddress) throws IOException {
         Path path = store.find(put.fileId());
         if (path == null) {
             throw new IOException("local copy of " + put.fileId() + " is gone");
         }
 
         Message reply;
-        try (Connection next = Connection.open(addressOf(put.nextNode()));
+        try (Connection next = Connection.open(nextAddress);
              InputStream fileIn = Files.newInputStream(path)) {
-            next.send(Replicate.of(put), fileIn, put.size());
+            next.send(Message.Replicate.of(put), fileIn, put.size());
             reply = next.receive();
         }
 
         switch (reply) {
-            case Stored ignored ->
+            case Message.Stored ignored ->
                     System.out.printf("[replicate] %s confirmed STORED by %s%n", put.fileId(), put.nextNode());
-            case Error error -> throw new IOException(error.reason());
+            case Message.Error error -> throw new IOException(error.reason());
             default -> throw new IOException("unexpected reply " + reply.encode());
         }
     }
 
-    // Best effort: if the next node is unreachable its copy stays, but no metadata points to it.
-    private void dropReplica(Put put) {
-        try (Connection next = Connection.open(addressOf(put.nextNode()))) {
-            next.send(new Drop(put.fileId()));
+    private void dropReplica(UUID fileId, InetSocketAddress nextAddress) {
+        try (Connection next = Connection.open(nextAddress)) {
+            next.send(new Message.Drop(fileId));
             next.receive();
         } catch (IOException e) {
-            System.err.printf("[drop] %s on %s failed: %s%n", put.fileId(), put.nextNode(), e.getMessage());
+            System.err.printf("[drop] %s on %s failed: %s%n", fileId, nextAddress, e.getMessage());
         }
     }
 
-    // REPLICATE <fileId> <name> <size> <sha256> -> STORED once the copy is on disk, or ERROR
-    private void handleReplicate(Replicate replicate, Connection connection) throws IOException {
+    // REPLICATE <fileId> <name> <size> <sha256> -> STORED once on disk, or ERROR
+    private void handleReplicate(Message.Replicate replicate, Connection connection) throws IOException {
         try {
             store.write(replicate.fileId(), connection.body(), replicate.size(), replicate.checksum());
         } catch (IOException e) {
             System.err.printf("[replicate] %s not stored: %s%n", replicate.fileId(), e.getMessage());
-            connection.send(new Error(e.getMessage()));
+            connection.send(new Message.Error(e.getMessage()));
             return;
         }
         System.out.printf("[replicate] stored %s (%s, %d bytes)%n",
                 replicate.fileId(), replicate.name(), replicate.size());
-        connection.send(new Stored());
+        connection.send(new Message.Stored());
     }
 
-    /**
-     * Tells the coordinator that the copies of {@code put} are written: this node and, if the
-     * file was forwarded, the next one.
-     */
-    private void commit(Put put) throws IOException {
+    private void commit(Message.Put put, InetSocketAddress nextAddress) throws IOException {
         Membership.Member coordinatorNode = membership.coordinator()
                 .orElseThrow(() -> new IOException("no ACTIV coordinator"));
 
         List<UUID> replicas = new ArrayList<>();
         replicas.add(config.self().id());
-        if (put.nextNode() != null) {
-            replicas.add(nodeAt(put.nextNode()));
+        if (nextAddress != null) {
+            UUID nextId = membership.findByAddress(nextAddress.getHostString(), nextAddress.getPort())
+                    .map(member -> member.heartbeat().node().id())
+                    .orElseThrow(() -> new IOException("no known node at " + put.nextNode()));
+            replicas.add(nextId);
         }
 
         InetSocketAddress address = InetSocketAddress.createUnresolved(
                 coordinatorNode.heartbeat().node().host(), coordinatorNode.heartbeat().node().tcpPort());
         try (Connection coordinatorConnection = Connection.open(address)) {
-            coordinatorConnection.send(new Commit(put.fileId(), put.checksum(), replicas));
+            coordinatorConnection.send(new Message.Commit(put.fileId(), put.checksum(), replicas));
 
             Message reply = coordinatorConnection.receive();
-            if (reply instanceof Error error) {
+            if (reply instanceof Message.Error error) {
                 throw new IOException(error.reason());
             }
-            if (!(reply instanceof Ok)) {
+            if (!(reply instanceof Message.Ok)) {
                 throw new IOException("unexpected reply " + reply.encode());
             }
         }
     }
 
-    // host:port as sent in PUT -> the ID of the node listening there
-    private UUID nodeAt(String hostPort) throws IOException {
-        InetSocketAddress address = addressOf(hostPort);
-        return membership.findByAddress(address.getHostString(), address.getPort())
-                .map(member -> member.heartbeat().node().id())
-                .orElseThrow(() -> new IOException("no known node at " + hostPort));
-    }
-
-    // host:port as sent in PUT -> an address to dial
     private static InetSocketAddress addressOf(String hostPort) throws IOException {
         int colon = hostPort.lastIndexOf(':');
         try {
@@ -279,10 +254,10 @@ public final class StorageNode implements AutoCloseable {
     }
 
     // GET <fileId>
-    private void handleGet(Get get, Connection connection) throws IOException {
+    private void handleGet(Message.Get get, Connection connection) throws IOException {
         Path path = store.find(get.fileId());
         if (path == null) {
-            connection.send(new NotFound());
+            connection.send(new Message.NotFound());
             return;
         }
 
@@ -293,18 +268,18 @@ public final class StorageNode implements AutoCloseable {
         }
 
         try (InputStream fileIn = Files.newInputStream(path)) {
-            connection.send(new File(size, checksum), fileIn, size);
+            connection.send(new Message.File(size, checksum), fileIn, size);
         }
         System.out.printf("[get] sent %s (%d bytes)%n", get.fileId(), size);
     }
 
     // DROP <fileId>
-    private void handleDrop(Drop drop, Connection connection) throws IOException {
+    private void handleDrop(Message.Drop drop, Connection connection) throws IOException {
         if (store.delete(drop.fileId())) {
             System.out.printf("[drop] deleted %s%n", drop.fileId());
-            connection.send(new Ok());
+            connection.send(new Message.Ok());
         } else {
-            connection.send(new NotFound());
+            connection.send(new Message.NotFound());
         }
     }
 
@@ -318,14 +293,16 @@ public final class StorageNode implements AutoCloseable {
             coordinator = null;
         }
 
-        if (discovery != null) {
-            discovery.close();
+        Discovery activeDiscovery = discovery;
+        if (activeDiscovery != null) {
+            activeDiscovery.close();
             discovery = null;
         }
 
-        if (tcp != null) {
+        TcpServer activeTcp = tcp;
+        if (activeTcp != null) {
             try {
-                tcp.close();
+                activeTcp.close();
             } catch (IOException e) {
                 System.err.println("[tcp] close failed: " + e.getMessage());
             } finally {
