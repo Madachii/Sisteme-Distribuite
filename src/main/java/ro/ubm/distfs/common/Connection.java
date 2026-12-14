@@ -1,8 +1,5 @@
 package ro.ubm.distfs.common;
 
-import ro.ubm.distfs.common.message.Message;
-import ro.ubm.distfs.common.message.Messages;
-
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.IOException;
@@ -20,43 +17,40 @@ import java.time.Duration;
  */
 public final class Connection implements AutoCloseable {
 
+    private static final int CONNECT_TIMEOUT_MS = 5_000;
+    private static final int READ_TIMEOUT_MS = 30_000;
+
     private final Socket socket;
     private final InputStream in;
     private final OutputStream out;
 
-    private Connection(Socket socket) throws IOException {
+    private Connection(Socket socket, int readTimeoutMs) throws IOException {
+        socket.setSoTimeout(readTimeoutMs);
         this.socket = socket;
         this.in = new BufferedInputStream(socket.getInputStream());
         this.out = new BufferedOutputStream(socket.getOutputStream());
     }
 
     /**
-     * Dials a node.
+     * Dials a node with default connect and read timeouts.
      */
     public static Connection open(InetSocketAddress node) throws IOException {
-        Socket socket = new Socket(node.getHostString(), node.getPort());
-        try {
-            return new Connection(socket);
-        } catch (IOException e) {
-            try {
-                socket.close();
-            } catch (IOException closeFailure) {
-                e.addSuppressed(closeFailure);
-            }
-            throw e;
-        }
+        return open(node, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
     }
 
     /**
-     * Dials a node with a connect and read timeout.
+     * Dials a node with a custom connect and read timeout.
      */
     public static Connection open(InetSocketAddress node, Duration timeout) throws IOException {
         int ms = (int) Math.min(Integer.MAX_VALUE, Math.max(1, timeout.toMillis()));
+        return open(node, ms, ms);
+    }
+
+    private static Connection open(InetSocketAddress node, int connectTimeoutMs, int readTimeoutMs) throws IOException {
         Socket socket = new Socket();
         try {
-            socket.connect(new InetSocketAddress(node.getHostString(), node.getPort()), ms);
-            socket.setSoTimeout(ms);
-            return new Connection(socket);
+            socket.connect(new InetSocketAddress(node.getHostString(), node.getPort()), connectTimeoutMs);
+            return new Connection(socket, readTimeoutMs);
         } catch (IOException e) {
             try {
                 socket.close();
@@ -71,7 +65,7 @@ public final class Connection implements AutoCloseable {
      * Wraps a socket a server has already accepted.
      */
     public static Connection of(Socket socket) throws IOException {
-        return new Connection(socket);
+        return new Connection(socket, READ_TIMEOUT_MS);
     }
 
     /**
@@ -97,9 +91,10 @@ public final class Connection implements AutoCloseable {
      * @throws MalformedMessageException if the line is not a well-formed message
      */
     public Message receive() throws IOException {
-        String line = Protocol.readLine(in);
+        String line = null;
         try {
-            return Messages.decode(line);
+            line = Protocol.readLine(in);
+            return Message.decode(line);
         } catch (IllegalArgumentException e) {
             throw new MalformedMessageException(line, e);
         }

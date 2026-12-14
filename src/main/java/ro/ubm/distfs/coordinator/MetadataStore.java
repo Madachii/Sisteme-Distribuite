@@ -9,23 +9,53 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
 
 /**
- * The file metadata of the cluster, kept in the coordinator's memory (docs/cerinte.md, section 2).
- * Lost when the coordinator stops; that is out of scope.
+ * In-memory file metadata owned by the coordinator (docs/cerinte.md, section 2).
  *
- * <p>A file is PENDING from ALLOC until COMMIT. Only COMMITTED files are visible to
- * {@link #find}, {@link #list} and {@link #remove}; a PENDING one still holds its name, so two
- * uploads cannot race for it.</p>
- *
- * <p>Files are kept by ID in a sorted map: IDs are UUID v7, so iteration is in upload order and
- * a page of {@link #list} does not need a sort. All methods are synchronized; every operation
- * is a few map lookups, so one lock is enough.</p>
+ * <p>A file starts PENDING ({@code checksum == null}) at ALLOC and becomes COMMITTED at COMMIT.
+ * Only COMMITTED files are visible to {@link #find}, {@link #list} and {@link #remove}; PENDING
+ * files still reserve their name so concurrent uploads cannot race for it. Files are stored in a
+ * {@link TreeMap} keyed by UUID v7, so iteration is already in upload order.</p>
  */
 public final class MetadataStore {
+
+    /**
+     * Metadata for one file; {@code checksum == null} while PENDING, non-null once COMMITTED.
+     */
+    public record FileMeta(
+            UUID id,
+            String name,
+            long size,
+            String checksum,
+            List<UUID> replicas,
+            Instant createdAt
+    ) {
+        public FileMeta {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(createdAt, "createdAt");
+            replicas = List.copyOf(replicas);
+        }
+
+        public FileMeta committed(String checksum, List<UUID> replicas) {
+            return new FileMeta(id, name, size, Objects.requireNonNull(checksum, "checksum"), replicas, createdAt);
+        }
+
+        public boolean isCommitted() {
+            return checksum != null;
+        }
+    }
+
+    /**
+     * One page of COMMITTED files together with the total number of COMMITTED files.
+     */
+    public record Page(long total, List<FileMeta> files) {
+    }
 
     private final NavigableMap<UUID, FileMeta> byId = new TreeMap<>();
     private final Map<String, UUID> byName = new HashMap<>();
@@ -33,26 +63,21 @@ public final class MetadataStore {
     /**
      * Reserves {@code name} for a new PENDING file with a fresh time-ordered ID.
      *
-     * @throws IllegalStateException if a file with this name exists, PENDING or COMMITTED
+     * @throws IllegalStateException if a file with this name already exists (PENDING or COMMITTED)
      */
     public synchronized FileMeta allocate(String name, long size, List<UUID> replicas) {
         if (byName.containsKey(name)) {
             throw new IllegalStateException("A file named " + name + " already exists");
         }
 
-        FileMeta file = new FileMeta(UuidCreator.getTimeOrderedEpoch(), name, size, null, replicas,
-                FileMeta.Status.PENDING, Instant.now());
+        FileMeta file = new FileMeta(UuidCreator.getTimeOrderedEpoch(), name, size, null, replicas, Instant.now());
         byId.put(file.id(), file);
         byName.put(name, file.id());
         return file;
     }
 
     /**
-     * Marks a PENDING file as COMMITTED. Committing an already committed file again returns it
-     * unchanged, so a repeated COMMIT is harmless.
-     *
-     * @return the committed file, or empty if there is no such file (never allocated, deleted
-     * or expired)
+     * Marks a PENDING file as COMMITTED. Repeated COMMIT on an already committed file is idempotent.
      */
     public synchronized Optional<FileMeta> commit(UUID id, String checksum, List<UUID> replicas) {
         FileMeta file = byId.get(id);
@@ -69,53 +94,57 @@ public final class MetadataStore {
     }
 
     /**
-     * A COMMITTED file by name or by ID.
+     * Looks up a COMMITTED file by name or UUID.
      */
     public synchronized Optional<FileMeta> find(String nameOrId) {
-        return lookup(nameOrId).filter(FileMeta::isCommitted);
+        UUID id = byName.get(nameOrId);
+        if (id == null) {
+            try {
+                id = UUID.fromString(nameOrId);
+            } catch (IllegalArgumentException e) {
+                return Optional.empty();
+            }
+        }
+        FileMeta file = byId.get(id);
+        return file != null && file.isCommitted() ? Optional.of(file) : Optional.empty();
     }
 
     /**
-     * One page of COMMITTED files, in upload order.
+     * One page of COMMITTED files in upload order plus the total COMMITTED count, in a single pass.
      */
-    public synchronized List<FileMeta> list(int limit, int offset) {
+    public synchronized Page list(int limit, int offset) {
         if (limit < 0 || offset < 0) {
             throw new IllegalArgumentException("limit and offset must not be negative");
         }
 
         List<FileMeta> page = new ArrayList<>(Math.min(limit, byId.size()));
-        int skipped = 0;
+        long total = 0;
         for (FileMeta file : byId.values()) {
-            if (page.size() == limit) {
-                break;
-            }
             if (!file.isCommitted()) {
                 continue;
             }
-            if (skipped < offset) {
-                skipped++;
-                continue;
+            if (total >= offset && page.size() < limit) {
+                page.add(file);
             }
-            page.add(file);
+            total++;
         }
-        return page;
+        return new Page(total, page);
     }
 
     /**
-     * Forgets a COMMITTED file, freeing its name.
-     *
-     * @return the removed file, so the caller can tell its replicas to drop the bytes
+     * Removes a COMMITTED file, freeing its name, and returns it so the caller can drop its copies.
      */
     public synchronized Optional<FileMeta> remove(String nameOrId) {
-        Optional<FileMeta> file = find(nameOrId);
-        file.ifPresent(this::forget);
-        return file;
+        Optional<FileMeta> found = find(nameOrId);
+        found.ifPresent(file -> {
+            byId.remove(file.id());
+            byName.remove(file.name());
+        });
+        return found;
     }
 
     /**
-     * Forgets every PENDING file allocated before {@code cutoff}.
-     *
-     * @return the removed files
+     * Removes every PENDING file allocated before {@code cutoff}.
      */
     public synchronized List<FileMeta> removePendingBefore(Instant cutoff) {
         List<FileMeta> expired = new ArrayList<>();
@@ -129,47 +158,5 @@ public final class MetadataStore {
             }
         }
         return expired;
-    }
-
-    /**
-     * One page of {@link #list} together with the number of COMMITTED files it was cut from.
-     */
-    public record Page(long total, List<FileMeta> files) {
-    }
-
-    /**
-     * Like {@link #list}, plus the total, both read under the same lock so they agree.
-     */
-    public synchronized Page page(int limit, int offset) {
-        long total = byId.values().stream().filter(FileMeta::isCommitted).count();
-        return new Page(total, list(limit, offset));
-    }
-
-    /**
-     * Number of files, PENDING included.
-     */
-    public synchronized int size() {
-        return byId.size();
-    }
-
-    private Optional<FileMeta> lookup(String nameOrId) {
-        UUID id = byName.get(nameOrId);
-        if (id == null) {
-            id = parseId(nameOrId);
-        }
-        return id == null ? Optional.empty() : Optional.ofNullable(byId.get(id));
-    }
-
-    private void forget(FileMeta file) {
-        byId.remove(file.id());
-        byName.remove(file.name());
-    }
-
-    private static UUID parseId(String text) {
-        try {
-            return UUID.fromString(text);
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
     }
 }

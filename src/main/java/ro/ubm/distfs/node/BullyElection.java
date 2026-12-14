@@ -1,11 +1,8 @@
 package ro.ubm.distfs.node;
 
 import ro.ubm.distfs.common.Connection;
+import ro.ubm.distfs.common.Message;
 import ro.ubm.distfs.common.NodeInfo;
-import ro.ubm.distfs.common.message.Election;
-import ro.ubm.distfs.common.message.Leader;
-import ro.ubm.distfs.common.message.Message;
-import ro.ubm.distfs.common.message.Ok;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -16,6 +13,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
 
 /**
  * Bully leader election: when the current coordinator becomes CAZUT, nodes with a higher ID
@@ -47,18 +45,17 @@ final class BullyElection implements AutoCloseable {
      * Starts an election in the background if one is not already running.
      */
     void triggerElection() {
-        if (closed) {
-            return;
+        if (!closed) {
+            Thread.ofVirtual().name("bully-election").start(this::runElection);
         }
-        Thread.ofVirtual().name("bully-election").start(this::runElection);
     }
 
     /**
      * Handles {@code ELECTION <senderId>}: answers OK right away and, if this node has a higher ID,
      * takes over the election.
      */
-    void onElection(Election election, Connection connection) throws IOException {
-        connection.send(new Ok());
+    void onElection(Message.Election election, Connection connection) throws IOException {
+        connection.send(new Message.Ok());
         if (!closed && selfId.compareTo(election.senderId()) > 0) {
             triggerElection();
         }
@@ -68,8 +65,8 @@ final class BullyElection implements AutoCloseable {
      * Handles {@code COORDINATOR <leaderId>}: accepts the new coordinator and steps down if this
      * node previously thought it was coordinator.
      */
-    void onLeader(Leader leader, Connection connection) throws IOException {
-        connection.send(new Ok());
+    void onLeader(Message.Leader leader, Connection connection) throws IOException {
+        connection.send(new Message.Ok());
         victoryLatch.countDown();
         if (!leader.leaderId().equals(selfId)) {
             onDemoted.run();
@@ -86,11 +83,7 @@ final class BullyElection implements AutoCloseable {
         try {
             System.out.printf("[bully] %s starting election%n", selfId);
 
-            List<NodeInfo> higher = membership.members().stream()
-                    .filter(member -> member.health() != Membership.Health.CAZUT)
-                    .map(member -> member.heartbeat().node())
-                    .filter(node -> node.id().compareTo(selfId) > 0)
-                    .toList();
+            List<NodeInfo> higher = livePeers(id -> id.compareTo(selfId) > 0);
 
             // Arm the latch before probing higher nodes so an early COORDINATOR victory is not missed.
             CountDownLatch latch = new CountDownLatch(1);
@@ -128,12 +121,15 @@ final class BullyElection implements AutoCloseable {
 
         AtomicBoolean gotOk = new AtomicBoolean(false);
         CountDownLatch done = new CountDownLatch(higher.size());
+        Message.Election message = new Message.Election(selfId);
         for (NodeInfo peer : higher) {
             Thread.ofVirtual().name("bully-probe-" + peer.tcpPort()).start(() -> {
                 try {
-                    if (sendElection(peer)) {
+                    if (send(peer, message) instanceof Message.Ok) {
                         gotOk.set(true);
                     }
+                } catch (IOException ignored) {
+                    // peer unreachable or timed out
                 } finally {
                     done.countDown();
                 }
@@ -143,35 +139,33 @@ final class BullyElection implements AutoCloseable {
         return gotOk.get();
     }
 
-    private boolean sendElection(NodeInfo peer) {
-        InetSocketAddress address = InetSocketAddress.createUnresolved(peer.host(), peer.tcpPort());
-        try (Connection connection = Connection.open(address, RPC_TIMEOUT)) {
-            connection.send(new Election(selfId));
-            Message reply = connection.receive();
-            return reply instanceof Ok;
-        } catch (IOException e) {
-            return false;
-        }
-    }
-
     private void announceVictory() {
-        List<NodeInfo> peers = membership.members().stream()
-                .filter(member -> member.health() != Membership.Health.CAZUT)
-                .map(member -> member.heartbeat().node())
-                .filter(node -> !node.id().equals(selfId))
-                .toList();
-
-        for (NodeInfo peer : peers) {
+        Message.Leader message = new Message.Leader(selfId);
+        for (NodeInfo peer : livePeers(id -> !id.equals(selfId))) {
             Thread.ofVirtual().name("bully-announce-" + peer.tcpPort()).start(() -> {
-                InetSocketAddress address = InetSocketAddress.createUnresolved(peer.host(), peer.tcpPort());
-                try (Connection connection = Connection.open(address, RPC_TIMEOUT)) {
-                    connection.send(new Leader(selfId));
-                    connection.receive();
+                try {
+                    send(peer, message);
                 } catch (IOException e) {
                     System.err.printf("[bully] COORDINATOR announce to %s:%d failed: %s%n",
                             peer.host(), peer.tcpPort(), e.getMessage());
                 }
             });
+        }
+    }
+
+    private List<NodeInfo> livePeers(Predicate<UUID> idFilter) {
+        return membership.members().stream()
+                .filter(member -> member.health() != Membership.Health.CAZUT)
+                .map(member -> member.heartbeat().node())
+                .filter(node -> idFilter.test(node.id()))
+                .toList();
+    }
+
+    private static Message send(NodeInfo peer, Message message) throws IOException {
+        InetSocketAddress address = InetSocketAddress.createUnresolved(peer.host(), peer.tcpPort());
+        try (Connection connection = Connection.open(address, RPC_TIMEOUT)) {
+            connection.send(message);
+            return connection.receive();
         }
     }
 

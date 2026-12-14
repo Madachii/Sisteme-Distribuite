@@ -1,7 +1,5 @@
 package ro.ubm.distfs.common;
 
-import ro.ubm.distfs.common.message.Message;
-
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
@@ -17,24 +15,19 @@ import java.util.HexFormat;
  * the message name followed by space-separated fields. TCP uses one request and one
  * response per connection; the heartbeat is a single multicast datagram.
  *
- * The message set and its fields are defined by
- * {@link ro.ubm.distfs.common.message.MessageType} and the {@link Message} records.
+ * The message set and its fields are defined by {@link Message}.
  */
 public final class Protocol {
 
     private static final int BUFFER_SIZE = 64 * 1024;
-    // Large enough for a FILES answer with ListFiles.MAX_LIMIT files.
+    // Large enough for a FILES answer with Message.ListFiles.MAX_LIMIT files.
     private static final int MAX_LINE = 1024 * 1024;
 
     private Protocol() {
     }
 
     public static void writeLine(OutputStream out, Message message) throws IOException {
-        writeLine(out, message.encode());
-    }
-
-    public static void writeLine(OutputStream out, String... fields) throws IOException {
-        out.write((String.join(" ", fields) + "\n").getBytes(StandardCharsets.UTF_8));
+        out.write((message.encode() + "\n").getBytes(StandardCharsets.UTF_8));
     }
 
     /**
@@ -51,7 +44,7 @@ public final class Protocol {
                 return line.toString(StandardCharsets.UTF_8).strip();
             }
             if (line.size() >= MAX_LINE) {
-                throw new IOException("Line longer than " + MAX_LINE + " bytes");
+                throw new IllegalArgumentException("Line longer than " + MAX_LINE + " bytes");
             }
             line.write(b);
         }
