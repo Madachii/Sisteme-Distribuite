@@ -1,7 +1,6 @@
 package ro.ubm.distfs.client.repl.commands;
 
 import ro.ubm.distfs.client.ClientSession;
-import ro.ubm.distfs.client.repl.Arg;
 import ro.ubm.distfs.client.repl.Command;
 
 import java.util.List;
@@ -27,11 +26,7 @@ public final class ClientCommands {
         return List.of(
                 new PutCommand(session),
                 new GetCommand(session),
-                NotImplementedCommand.of(
-                        "locate",
-                        "Find file locations",
-                        Arg.required("name|id")
-                ),
+                new LocateCommand(session),
                 new ListCommand(session),
                 new DelCommand(session),
                 new DiscoverCommand(session)

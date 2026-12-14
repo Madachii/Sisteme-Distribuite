@@ -9,7 +9,6 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Path;
 import java.util.Objects;
-import java.util.UUID;
 
 public final class GetCommand implements Command<GetArgs> {
 
@@ -34,14 +33,8 @@ public final class GetCommand implements Command<GetArgs> {
 
     @Override
     public void execute(GetArgs args, PrintStream out) {
-        UUID id = session.resolve(args.nameOrId());
-        if (id == null) {
-            out.println("NOT_FOUND " + args.nameOrId());
-            return;
-        }
-
         try {
-            if (session.get(id, args.path())) {
+            if (session.get(args.nameOrId(), args.path())) {
                 out.println("Saved to " + args.path());
             } else {
                 out.println("NOT_FOUND " + args.nameOrId());

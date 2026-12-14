@@ -22,6 +22,8 @@ public final class Messages {
             case BYE -> Bye.decode(body);
             case ELECTION -> Election.decode(body);
             case COORDINATOR -> Leader.decode(body);
+            case ALLOC -> Alloc.decode(body);
+            case NODES -> Nodes.decode(body);
             case PUT -> Put.decode(body);
             case REPLICATE -> Replicate.decode(body);
             case GET -> Get.decode(body);
@@ -37,6 +39,8 @@ public final class Messages {
             case DROP -> Drop.decode(body);
             case LIST -> ListFiles.decode(body);
             case FILES -> FileList.decode(body);
+            case LOCATE -> Locate.decode(body);
+            case LOCATIONS -> Locations.decode(body);
         };
     }
 }

@@ -8,6 +8,8 @@ public enum MessageType {
     BYE,
     ELECTION,
     COORDINATOR,
+    ALLOC,
+    NODES,
     PUT,
     REPLICATE,
     GET,
@@ -22,7 +24,9 @@ public enum MessageType {
     DEL,
     DROP,
     LIST,
-    FILES;
+    FILES,
+    LOCATE,
+    LOCATIONS;
 
     public static MessageType from(String token) {
         for (MessageType type : values()) {
